@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MV Dashboard</title>
-<!-- mv-dashboard-v1 -->
+<!-- mv-dashboard-v2 -->
 <meta name="application-name" content="MV Dashboard">
 <meta name="apple-mobile-web-app-title" content="MV Dashboard">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -137,7 +137,7 @@
     <section class="box"><h2>Fuel by grade, by month</h2><table id="hFuelTbl"></table></section>
   </main>
 
-  <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every minute. History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Times are Toronto time.</footer>
+  <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every 10 seconds (Mountain View and Bannon's update within ~5–10 s of a sale; FCG every minute). History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Times are Toronto time.</footer>
 </div>
 <script>
 const SUPABASE_URL = "https://lohzceuhhblspjunnamu.supabase.co";
@@ -414,7 +414,18 @@ try { const c = JSON.parse(localStorage.getItem("mvdash.v1") || "null"); if (c) 
 try { setTab(location.hash === "#history" ? "history" : location.hash === "#today" ? "today" : (localStorage.getItem("mvdash.tab") || "today")); } catch { setTab("today"); }
 refresh(true);
 setInterval(() => { if (document.visibilityState === "visible") refresh(false); else setUpd(); }, 60000);
-setInterval(() => { if (S.live) renderToday(); }, 30000);
+// fast path: every 10 s read the tiny per-site row; reload the live detail only when a site changed
+let fastBusy = false;
+setInterval(async () => {
+  if (document.visibilityState !== "visible" || fastBusy || !S.live) return;
+  fastBusy = true;
+  try {
+    const rows = await rest("sales_live_site?select=site,updated_at,net_sales");
+    const sig = (a) => a.map(r => r.site + r.updated_at + r.net_sales).sort().join();
+    if (sig(rows) !== sig(S.live.site)) { await loadLive(); renderToday(); setUpd(); showErr(null); }
+    else renderToday();
+  } catch (e) {} finally { fastBusy = false; }
+}, 10000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - S.liveAt > 30000) refresh(false); });
 </script>
 </body>
