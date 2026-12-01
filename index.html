@@ -62,12 +62,13 @@
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; }
   .note { font-size:12px; color:var(--muted); margin-top:6px; }
   section.box { margin-top:12px; background:var(--bg-elev); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; }
-  section.box h2 { margin:0 0 6px; font-size:12px; color:var(--muted); font-weight:650; letter-spacing:.08em; text-transform:uppercase; display:flex; justify-content:space-between; align-items:center; }
+  section.box h2 { flex-wrap:wrap; gap:6px; margin:0 0 6px; font-size:12px; color:var(--muted); font-weight:650; letter-spacing:.08em; text-transform:uppercase; display:flex; justify-content:space-between; align-items:center; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
+  @media (max-width:420px) { table { font-size:12px; } td, th { padding:5px 3px; } }
   th { text-align:right; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:4px 4px; border-bottom:1px solid var(--line); }
   th:first-child, td:first-child { text-align:left; }
   td { text-align:right; padding:5px 4px; border-bottom:1px solid rgba(42,53,80,.6); font-variant-numeric:tabular-nums; }
-  td:first-child { max-width:46vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td:first-child { max-width:38vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   tr.tot td { font-weight:700; border-top:1px solid var(--line); }
   .bars { display:flex; align-items:flex-end; gap:3px; height:120px; padding-top:6px; }
   .bar { flex:1; background:linear-gradient(180deg,var(--accent),#c99a1e); border-radius:4px 4px 0 0; min-height:1px; position:relative; }
@@ -314,19 +315,22 @@ function renderDeptTable(rows, tbl, mixEl, legEl, groupAllSites) {
     agg[k].amount += r.amount||0; agg[k].qty += r.qty||0;
     if (r.gp == null) agg[k].gpNA = true; else { agg[k].gp += r.gp; agg[k].known += r.known||0; }
   }
-  const list = Object.values(agg).sort((a,b) => b.amount - a.amount);
+  const full = Object.values(agg).sort((a,b) => b.amount - a.amount);
+  const list = full;
+  const shown = full.slice(0, 25), rest = full.slice(25);
   const cats = {}; for (const d of list) cats[d.category] = (cats[d.category]||0) + d.amount;
   const tot = Object.values(cats).reduce((a,b)=>a+Math.max(0,b),0) || 1;
   mixEl.innerHTML = Object.keys(CAT_NAME).filter(c=>cats[c]>0).map(c => `<div style="width:${cats[c]/tot*100}%;background:${CAT_COL[c]}"></div>`).join("");
   legEl.innerHTML = Object.keys(CAT_NAME).filter(c=>cats[c]>0).map(c => `<span><i style="background:${CAT_COL[c]}"></i>${CAT_NAME[c]} ${fmt$(cats[c])} (${(cats[c]/tot*100).toFixed(0)}%)</span>`).join("");
   const gpT = sum(list.filter(d=>!d.gpNA||d.known), d => d.gp), knT = sum(list, d => d.known);
-  tbl.innerHTML = `<tr><th>Department</th><th>Sales</th><th>GP</th><th>GP %</th></tr>` + (list.length ? list.map(d =>
+  tbl.innerHTML = `<tr><th>Department</th><th>Sales</th><th>GP</th><th>GP %</th></tr>` + (list.length ? shown.map(d =>
     `<tr><td title="${esc(d.dept)}"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${CAT_COL[d.category]||CAT_COL.other};margin-right:6px"></i>${esc(d.dept)}</td><td>${fmt$(d.amount)}</td><td>${d.gpNA && !d.known ? "n/a" : fmt$(d.gp)}</td><td>${d.known ? fmtP(d.gp/d.known) : "n/a"}</td></tr>`).join("") +
+    (rest.length ? `<tr><td class="muted">${rest.length} smaller departments</td><td>${fmt$(sum(rest,d=>d.amount))}</td><td>${fmt$(sum(rest,d=>d.gp))}</td><td>${sum(rest,d=>d.known)?fmtP(sum(rest,d=>d.gp)/sum(rest,d=>d.known)):"n/a"}</td></tr>` : "") +
     `<tr class="tot"><td>Total</td><td>${fmt$(sum(list,d=>d.amount))}</td><td>${fmt$(gpT)}</td><td>${knT?fmtP(gpT/knT):"n/a"}</td></tr>` : `<tr><td colspan="4" class="muted">No sales yet.</td></tr>`);
 }
 
 function dayGp(r) { return (Number(r.fuel_gp)||0) + (Number(r.instore_gp)||0); }
-function dayKnown(r) { return (Number(r.fuel_gp)!=null && r.fuel_litres ? Number(r.fuel_sales)||0 : 0) + (Number(r.instore_known_sales)||0); }
+function dayKnown(r) { return (Number(r.fuel_known_sales)||0) + (Number(r.instore_known_sales)||0); }
 function renderHistory() {
   const H = S.hist; if (!H) return;
   segButtons($("hSiteSeg"), SITE_OPTS, S.hSite, v => { S.hSite = v; renderHistory(); });
@@ -340,7 +344,7 @@ function renderHistory() {
   const pmEnd = (() => { const e = addDays(pm, dayN - 1); return e.slice(0,7) === pm.slice(0,7) ? e : addDays(mStart, -1); })();
   const cur = rows.filter(r => r.date >= mStart && r.date <= last), prv = rows.filter(r => r.date >= pm && r.date <= pmEnd);
   const prvFull = rows.filter(r => r.date >= pm && r.date < mStart);
-  const agg = (a) => ({ net:sum(a,r=>r.net_sales), gp:sum(a,dayGp), known:sum(a,dayKnown), lit:sum(a,r=>r.fuel_litres), ins:sum(a,r=>r.non_fuel_sales), fuel:sum(a,r=>r.fuel_sales), tx:sum(a,r=>r.transactions), lot:sum(a,r=>r.lottery_sales) });
+  const agg = (a) => ({ net:sum(a,r=>r.net_sales), gp:sum(a,dayGp), known:sum(a,dayKnown), fk:sum(a,r=>r.fuel_known_sales), lit:sum(a,r=>r.fuel_litres), ins:sum(a,r=>r.non_fuel_sales), fuel:sum(a,r=>r.fuel_sales), tx:sum(a,r=>r.transactions), lot:sum(a,r=>r.lottery_sales) });
   const C = agg(cur), P = agg(prv), PF = agg(prvFull);
   const mName = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-CA",{month:"long",timeZone:"UTC"});
   const line = (l, c, p, f) => `<tr><td>${l}</td><td>${f(c)}</td><td>${f(p)}</td><td>${pct(c,p)}</td></tr>`;
@@ -349,7 +353,7 @@ function renderHistory() {
     <tr><td>GP %</td><td>${fmtP(C.known?C.gp/C.known:null)}</td><td>${fmtP(P.known?P.gp/P.known:null)}</td><td></td></tr>
     ${line("Fuel litres", C.lit, P.lit, v=>fmtN(v))}${line("Fuel sales", C.fuel, P.fuel, v=>fmt$(v))}${line("In-store sales", C.ins, P.ins, v=>fmt$(v))}
     ${line("Transactions", C.tx, P.tx, v=>fmtN(v))}${line("Lottery (in revenue)", C.lot, P.lot, v=>fmt$(v))}</table>
-    <div class="note">Complete through ${wkday(last)} ${shortDate(last)}. ${mName(pm)} full month: ${fmt$(PF.net)} revenue, ${fmt$(PF.gp)} GP. Month-end pace: ${fmt$(C.net / dayN * Number(new Date(Date.UTC(+last.slice(0,4), +last.slice(5,7), 0)).getUTCDate()))}.${S.hSite==="FCG"||S.hSite==="ALL"?" FCG GP is fuel only (Square has no merchandise cost).":""}</div>`;
+    <div class="note">${P.fuel && P.fk/P.fuel < .95 ? `Fuel cost was only recorded on ${(P.fk/P.fuel*100).toFixed(0)}% of ${mName(pm)} fuel sales, so its GP is understated; compare GP % rather than GP $. ` : ""}Complete through ${wkday(last)} ${shortDate(last)}. ${mName(pm)} full month: ${fmt$(PF.net)} revenue, ${fmt$(PF.gp)} GP. Month-end pace: ${fmt$(C.net / dayN * Number(new Date(Date.UTC(+last.slice(0,4), +last.slice(5,7), 0)).getUTCDate()))}.${S.hSite==="FCG"||S.hSite==="ALL"?" FCG GP is fuel only (Square has no merchandise cost).":""}</div>`;
 
   // trend
   const buckets = {};
@@ -375,12 +379,12 @@ function renderHistory() {
   const months = [...new Set(fm.map(f => f.month))].sort().reverse().slice(0, 4);
   let h = `<tr><th>Month · grade</th><th>Litres</th><th>Sales</th><th>¢/L margin</th></tr>`;
   for (const m of months) {
-    const g = {}; for (const f of fm.filter(f => f.month === m)) { g[f.grade] = g[f.grade] || {l:0,a:0,gp:0}; g[f.grade].l += +f.litres||0; g[f.grade].a += +f.amount||0; g[f.grade].gp += +f.gp||0; }
-    const tl = sum(Object.values(g), x=>x.l), ta = sum(Object.values(g), x=>x.a), tg = sum(Object.values(g), x=>x.gp);
-    h += `<tr class="tot"><td>${new Date(m + "T12:00:00Z").toLocaleDateString("en-CA",{month:"long",year:"numeric",timeZone:"UTC"})}${m===mStart?" (to date)":""}</td><td>${fmtN(tl)}</td><td>${fmt$(ta)}</td><td>${tl?(tg/tl*100).toFixed(1)+"¢":"—"}</td></tr>`;
-    for (const [k, x] of Object.entries(g).sort((a,b)=>b[1].l-a[1].l)) h += `<tr><td>&nbsp;&nbsp;${esc(k)}</td><td>${fmtN(x.l)}</td><td>${fmt$(x.a)}</td><td>${x.l?(x.gp/x.l*100).toFixed(1)+"¢":"—"}</td></tr>`;
+    const g = {}; for (const f of fm.filter(f => f.month === m)) { g[f.grade] = g[f.grade] || {l:0,a:0,gp:0,kl:0}; g[f.grade].kl += +f.known_litres||0; g[f.grade].l += +f.litres||0; g[f.grade].a += +f.amount||0; g[f.grade].gp += +f.gp||0; }
+    const tkl = sum(Object.values(g), x=>x.kl), tl = sum(Object.values(g), x=>x.l), ta = sum(Object.values(g), x=>x.a), tg = sum(Object.values(g), x=>x.gp);
+    h += `<tr class="tot"><td>${new Date(m + "T12:00:00Z").toLocaleDateString("en-CA",{month:"long",year:"numeric",timeZone:"UTC"})}${m===mStart?" (to date)":""}</td><td>${fmtN(tl)}</td><td>${fmt$(ta)}</td><td>${tkl?(tg/tkl*100).toFixed(1)+"¢":"—"}${tl&&tkl/tl<.95?"*":""}</td></tr>`;
+    for (const [k, x] of Object.entries(g).sort((a,b)=>b[1].l-a[1].l)) h += `<tr><td>&nbsp;&nbsp;${esc(k)}</td><td>${fmtN(x.l)}</td><td>${fmt$(x.a)}</td><td>${x.kl?(x.gp/x.kl*100).toFixed(1)+"¢":"—"}</td></tr>`;
   }
-  $("hFuelTbl").innerHTML = h;
+  $("hFuelTbl").innerHTML = h + `<tr><td colspan="4" class="muted" style="white-space:normal">Margin uses only litres with a recorded cost. * = cost missing on part of that month.</td></tr>`;
 }
 
 function setUpd() {
@@ -406,7 +410,8 @@ function setTab(t) {
 }
 document.querySelector(".tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
 $("refresh").onclick = () => { $("upd").textContent = "Refreshing…"; refresh(true); };
-try { const c = JSON.parse(localStorage.getItem("mvdash.v1") || "null"); if (c) { Object.assign(S, c); setUpd(); renderToday(); renderHistory(); } setTab(localStorage.getItem("mvdash.tab") || "today"); } catch {}
+try { const c = JSON.parse(localStorage.getItem("mvdash.v1") || "null"); if (c) { Object.assign(S, c); setUpd(); renderToday(); renderHistory(); } } catch {}
+try { setTab(location.hash === "#history" ? "history" : location.hash === "#today" ? "today" : (localStorage.getItem("mvdash.tab") || "today")); } catch { setTab("today"); }
 refresh(true);
 setInterval(() => { if (document.visibilityState === "visible") refresh(false); else setUpd(); }, 60000);
 setInterval(() => { if (S.live) renderToday(); }, 30000);
