@@ -1,0 +1,256 @@
+// MV Dashboard PIN + data gate. PIN is hashed here (PBKDF2-SHA256) and only the
+// salted hash is stored. The PIN is never logged. Session tokens are HMAC-signed
+// in Postgres and last 30 days. verify_jwt is off; this function does its own auth.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+
+const ITERATIONS = 210_000;
+const PIN_RE = /^\d{4,8}$/;
+const CORS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-sales-dash-session, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(status: number, body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", Connection: "keep-alive", ...CORS },
+  });
+}
+
+function torontoToday(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Toronto",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function addDays(iso: string, n: number): string {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function b64url(u8: Uint8Array): string {
+  let s = "";
+  for (const b of u8) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64url(s: string): Uint8Array {
+  const b = s.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = b + "=".repeat((4 - (b.length % 4)) % 4);
+  return Uint8Array.from(atob(pad), (c) => c.charCodeAt(0));
+}
+
+function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let x = 0;
+  for (let i = 0; i < a.length; i++) x |= a[i] ^ b[i];
+  return x === 0;
+}
+
+async function pbkdf2(pin: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+async function makeHash(pin: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await pbkdf2(pin, salt, ITERATIONS);
+  return `pbkdf2-sha256$${ITERATIONS}$${b64url(salt)}$${b64url(hash)}`;
+}
+
+async function verifyHash(pin: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2-sha256") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < 10000 || iterations > 5_000_000) return false;
+  let salt: Uint8Array, expect: Uint8Array;
+  try {
+    salt = fromB64url(parts[2]);
+    expect = fromB64url(parts[3]);
+  } catch {
+    return false;
+  }
+  if (salt.length < 8 || expect.length < 16) return false;
+  const got = await pbkdf2(pin, salt, iterations);
+  return timingSafeEqual(got, expect);
+}
+
+function client(): SupabaseClient | Response {
+  const url = Deno.env.get("SUPABASE_URL") || "";
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!url || !key) return json(500, { ok: false, error: "server_misconfigured" });
+  return createClient(url, key);
+}
+
+function sessionOf(req: Request): string {
+  return (req.headers.get("x-sales-dash-session") || "").trim();
+}
+
+async function requireSession(sb: SupabaseClient, req: Request): Promise<true | Response> {
+  const token = sessionOf(req);
+  if (!token) return json(401, { ok: false, error: "no_session" });
+  const { data, error } = await sb.rpc("sales_dash_session_ok", { p_token: token });
+  if (error || data !== true) return json(401, { ok: false, error: "bad_token" });
+  return true;
+}
+
+async function issueToken(sb: SupabaseClient): Promise<string | Response> {
+  const { data, error } = await sb.rpc("sales_dash_issue_session");
+  if (error || typeof data !== "string" || !data.startsWith("v1.")) {
+    return json(500, { ok: false, error: "session_failed" });
+  }
+  return data;
+}
+
+async function handleStatus(sb: SupabaseClient): Promise<Response> {
+  const { data, error } = await sb.rpc("sales_dash_pin_meta");
+  if (error || !data) return json(500, { ok: false, error: "status_failed" });
+  return json(200, {
+    ok: true,
+    pin_set: data.pin_set === true,
+    locked_until: data.locked_until ?? null,
+  });
+}
+
+async function handleSet(sb: SupabaseClient, body: Record<string, unknown>): Promise<Response> {
+  const pin = typeof body.pin === "string" ? body.pin : "";
+  const confirm = typeof body.confirm === "string" ? body.confirm : pin;
+  if (!PIN_RE.test(pin)) return json(400, { ok: false, error: "bad_pin_format" });
+  if (pin !== confirm) return json(400, { ok: false, error: "mismatch" });
+  const { data: meta, error: mErr } = await sb.rpc("sales_dash_pin_meta");
+  if (mErr || !meta) return json(500, { ok: false, error: "status_failed" });
+  if (meta.pin_set === true) return json(409, { ok: false, error: "already_set" });
+  const hash = await makeHash(pin);
+  const { data, error } = await sb.rpc("sales_dash_set_pin_hash", { p_hash: hash });
+  if (error) return json(500, { ok: false, error: "set_failed" });
+  if (!data?.ok) {
+    const err = data?.error === "already_set" ? "already_set" : "set_failed";
+    return json(err === "already_set" ? 409 : 500, { ok: false, error: err });
+  }
+  const tok = await issueToken(sb);
+  if (tok instanceof Response) return tok;
+  return json(200, { ok: true, token: tok });
+}
+
+async function handleUnlock(sb: SupabaseClient, body: Record<string, unknown>): Promise<Response> {
+  const pin = typeof body.pin === "string" ? body.pin : "";
+  const { data: meta, error: mErr } = await sb.rpc("sales_dash_pin_meta");
+  if (mErr || !meta) return json(500, { ok: false, error: "status_failed" });
+  if (meta.pin_set !== true) return json(409, { ok: false, error: "no_pin" });
+  if (meta.locked_until) {
+    return json(429, { ok: false, error: "locked", locked_until: meta.locked_until, remaining: 0 });
+  }
+  if (!PIN_RE.test(pin)) {
+    const rec = await sb.rpc("sales_dash_record_pin_attempt", { p_ok: false });
+    const info = rec.data || {};
+    if (info.locked) return json(429, { ok: false, error: "locked", locked_until: info.locked_until, remaining: 0 });
+    return json(401, { ok: false, error: "bad_pin", remaining: info.remaining ?? null });
+  }
+  const { data: stored, error: hErr } = await sb.rpc("sales_dash_get_pin_hash");
+  if (hErr || typeof stored !== "string" || !stored) return json(500, { ok: false, error: "unlock_failed" });
+  const good = await verifyHash(pin, stored);
+  const rec = await sb.rpc("sales_dash_record_pin_attempt", { p_ok: good });
+  const info = rec.data || {};
+  if (!good) {
+    if (info.locked) return json(429, { ok: false, error: "locked", locked_until: info.locked_until, remaining: 0 });
+    return json(401, { ok: false, error: "bad_pin", remaining: info.remaining ?? null });
+  }
+  const tok = await issueToken(sb);
+  if (tok instanceof Response) return tok;
+  return json(200, { ok: true, token: tok });
+}
+
+async function sel(sb: SupabaseClient, table: string, query: (q: ReturnType<SupabaseClient["from"]>) => any) {
+  const { data, error } = await query(sb.from(table));
+  if (error) throw new Error(table + "_read_failed");
+  return data || [];
+}
+
+async function handleLive(sb: SupabaseClient): Promise<Response> {
+  const today = torontoToday();
+  const recentFrom = addDays(today, -8);
+  const fuelFrom = addDays(today, -10);
+  try {
+    const [site, dept, grade, hour, top, recent, fuelCost] = await Promise.all([
+      sel(sb, "sales_live_site", (q) => q.select("*")),
+      sel(sb, "sales_live_dept", (q) => q.select("*")),
+      sel(sb, "sales_live_fuel_grade", (q) => q.select("*")),
+      sel(sb, "sales_live_hour", (q) => q.select("*")),
+      sel(sb, "sales_live_top_item", (q) => q.select("*").order("rank")),
+      sel(sb, "sales_app_day", (q) => q.select("*").gte("date", recentFrom).order("date")),
+      sel(sb, "sales_app_fuel_day", (q) =>
+        q.select("date,site,grade,litres,cost").gte("date", fuelFrom).order("date", { ascending: false })),
+    ]);
+    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost });
+  } catch {
+    return json(500, { ok: false, error: "live_failed" });
+  }
+}
+
+async function handleHist(sb: SupabaseClient): Promise<Response> {
+  const today = torontoToday();
+  const monthStart = today.slice(0, 8) + "01";
+  const d = new Date(monthStart + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() - 75);
+  const m3 = d.toISOString().slice(0, 8) + "01";
+  try {
+    const [day, dept, fuel] = await Promise.all([
+      sel(sb, "sales_app_day", (q) => q.select("*").order("date")),
+      sel(sb, "sales_app_dept_month", (q) => q.select("*").gte("month", m3)),
+      sel(sb, "sales_app_fuel_month", (q) => q.select("*").order("month")),
+    ]);
+    return json(200, { ok: true, today, day, dept, fuel });
+  } catch {
+    return json(500, { ok: false, error: "hist_failed" });
+  }
+}
+
+async function handleCheck(sb: SupabaseClient): Promise<Response> {
+  try {
+    const sites = await sel(sb, "sales_live_site", (q) => q.select("site,updated_at,net_sales"));
+    return json(200, { ok: true, sites });
+  } catch {
+    return json(500, { ok: false, error: "check_failed" });
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (req.method !== "POST") return json(405, { ok: false, error: "method" });
+  const sbOr = client();
+  if (sbOr instanceof Response) return sbOr;
+  const sb = sbOr;
+  let body: Record<string, unknown> = {};
+  try {
+    body = await req.json();
+  } catch {
+    return json(400, { ok: false, error: "invalid_json" });
+  }
+  const action = typeof body.action === "string" ? body.action : "";
+  try {
+    if (action === "status") return await handleStatus(sb);
+    if (action === "set") return await handleSet(sb, body);
+    if (action === "unlock") return await handleUnlock(sb, body);
+    if (action === "live" || action === "hist" || action === "check") {
+      const auth = await requireSession(sb, req);
+      if (auth instanceof Response) return auth;
+      if (action === "live") return await handleLive(sb);
+      if (action === "hist") return await handleHist(sb);
+      return await handleCheck(sb);
+    }
+    return json(400, { ok: false, error: "bad_action" });
+  } catch {
+    return json(500, { ok: false, error: "server" });
+  }
+});

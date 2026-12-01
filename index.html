@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MV Dashboard</title>
-<!-- mv-dashboard-v2 -->
+<!-- mv-dashboard-v3 -->
 <meta name="application-name" content="MV Dashboard">
 <meta name="apple-mobile-web-app-title" content="MV Dashboard">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -82,14 +82,42 @@
   .muted { color:var(--muted); }
   .err { color:var(--red); font-size:13px; margin:6px 0; }
   footer { color:var(--muted); font-size:11px; margin:16px 2px 4px; line-height:1.5; }
+  #gate { position:fixed; inset:0; z-index:80; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:24px 16px; }
+  #gate[hidden] { display:none !important; }
+  .gate-card { width:100%; max-width:360px; background:var(--bg-card); border:1px solid var(--line); border-radius:var(--radius); padding:28px 22px 22px; box-shadow:var(--shadow); text-align:center; }
+  .gate-card img { width:64px; height:64px; border-radius:16px; background:#fff; }
+  .gate-card h1 { font-size:20px; margin:12px 0 4px; }
+  .gate-card .help { color:var(--muted); font-size:13px; line-height:1.45; margin:0 0 16px; }
+  .gate-card label { display:block; text-align:left; font-size:12px; color:var(--muted); font-weight:650; letter-spacing:.06em; text-transform:uppercase; margin:10px 0 4px; }
+  .gate-card input { width:100%; background:var(--bg-elev); border:1px solid var(--line); color:var(--text); border-radius:12px; padding:12px 14px; font-size:22px; letter-spacing:.35em; text-align:center; font-variant-numeric:tabular-nums; font-family:inherit; }
+  .gate-card button.submit { width:100%; margin-top:16px; appearance:none; border:0; background:var(--accent); color:#111; font:700 15px/1 inherit; font-family:inherit; padding:14px 12px; border-radius:12px; cursor:pointer; }
+  .gate-card button.submit:disabled { opacity:.6; cursor:default; }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
-<div class="wrap">
+
+<div id="gate">
+  <div class="gate-card">
+    <img src="icon-192-20261130.png" alt="">
+    <h1>MV Dashboard</h1>
+    <p class="help" id="gateHelp">Loading…</p>
+    <form id="gateForm" autocomplete="off" hidden>
+      <label id="pin1Lbl" for="pin1">PIN</label>
+      <input id="pin1" name="pin_a" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" minlength="4" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" enterkeyhint="done">
+      <div id="pin2Wrap" hidden>
+        <label for="pin2">Enter it again</label>
+        <input id="pin2" name="pin_b" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" minlength="4" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" enterkeyhint="done">
+      </div>
+      <p id="gateErr" class="err" hidden></p>
+      <button class="submit" type="submit" id="gateGo">Continue</button>
+    </form>
+  </div>
+</div>
+<div class="wrap" id="app">
   <header class="top">
     <div class="brand"><img src="icon-192-20261130.png" alt=""><span>MV Dashboard</span></div>
-    <div class="upd"><span id="upd">Loading…</span><button type="button" id="refresh">Refresh</button></div>
+    <div class="upd"><span id="upd">Loading…</span><button type="button" id="refresh">Refresh</button><button type="button" id="lockBtn" hidden>Lock</button></div>
   </header>
   <div class="tabs"><button type="button" data-tab="today" class="on">Today</button><button type="button" data-tab="history">History</button></div>
   <div id="err" class="err" hidden></div>
@@ -162,29 +190,85 @@ function wkday(iso) { return new Date(iso + "T12:00:00Z").toLocaleDateString("en
 function shortDate(iso) { return new Date(iso + "T12:00:00Z").toLocaleDateString("en-CA",{month:"short",day:"numeric",timeZone:"UTC"}); }
 function pct(a, b) { if (!b) return ""; const p = (a - b) / b; return `<span class="${p>=0?"up":"down"}">${p>=0?"▲":"▼"} ${Math.abs(p*100).toFixed(1)}%</span>`; }
 
-async function rest(path) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + SUPABASE_ANON_KEY }, cache: "no-store" });
-  if (!r.ok) throw new Error(`${path.split("?")[0]}: HTTP ${r.status}`);
-  return r.json();
+const DASH_FN = SUPABASE_URL + "/functions/v1/sales-dash";
+const SESS_KEY = "mvdash.session";
+class AuthError extends Error { constructor(m){ super(m); this.name="AuthError"; } }
+let unlocked = false, gateMode = "loading";
+
+function session() { try { return localStorage.getItem(SESS_KEY) || ""; } catch { return ""; } }
+function setSession(t) { try { if (t) localStorage.setItem(SESS_KEY, t); else localStorage.removeItem(SESS_KEY); } catch {} }
+function clearPins() { ["pin1","pin2"].forEach(id => { const el = $(id); if (el) el.value = ""; }); }
+
+function lockMsg(iso) {
+  if (!iso) return "Too many tries. Try again in 15 minutes.";
+  const t = new Date(iso).toLocaleTimeString("en-CA",{timeZone:TZ,hour:"numeric",minute:"2-digit"});
+  return "Too many tries. Try again at " + t + " (Toronto time).";
+}
+function gateError(msg) { const el=$("gateErr"); if (!msg){ el.hidden=true; el.textContent=""; return;} el.hidden=false; el.textContent=msg; }
+
+function showGate(mode, st) {
+  gateMode = mode;
+  $("gate").hidden = false;
+  $("lockBtn").hidden = true;
+  $("gateForm").hidden = mode === "loading";
+  $("pin2Wrap").hidden = mode !== "create";
+  if (mode === "loading") { $("gateHelp").textContent = "Loading…"; return; }
+  if (mode === "create") {
+    $("gateHelp").textContent = "Create a 4–8 digit PIN. You'll enter it to open the dashboard on this phone and any other device. It is not saved in the app files.";
+    $("pin1Lbl").textContent = "Choose a PIN";
+    $("gateGo").textContent = "Save PIN";
+  } else {
+    $("gateHelp").textContent = "Enter your PIN to open the dashboard.";
+    $("pin1Lbl").textContent = "PIN";
+    $("gateGo").textContent = "Unlock";
+    if (st && st.locked_until) gateError(lockMsg(st.locked_until));
+  }
+  $("pin1").focus();
+}
+function hideGate() {
+  unlocked = true;
+  $("gate").hidden = true;
+  $("lockBtn").hidden = false;
+  clearPins();
+}
+async function lockNow() {
+  unlocked = false;
+  setSession("");
+  clearPins();
+  gateError(null);
+  showGate("enter");
+  try {
+    const { body } = await dash("status");
+    showGate(body.pin_set ? "enter" : "create", body);
+  } catch {}
+}
+
+async function dash(action, extra) {
+  const headers = { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + SUPABASE_ANON_KEY, "Content-Type": "application/json" };
+  const tok = session();
+  if (tok) headers["x-sales-dash-session"] = tok;
+  const r = await fetch(DASH_FN, { method:"POST", headers, body: JSON.stringify({ action, ...(extra||{}) }), cache:"no-store" });
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 401 && (body.error === "no_session" || body.error === "bad_token")) {
+    setSession("");
+    throw new AuthError(body.error || "unauthorized");
+  }
+  return { status:r.status, body };
 }
 
 async function loadLive() {
-  const today = torDate();
-  const [site, dept, grade, hour, top, recent] = await Promise.all([
-    rest("sales_live_site?select=*"), rest("sales_live_dept?select=*"), rest("sales_live_fuel_grade?select=*"),
-    rest("sales_live_hour?select=*"), rest("sales_live_top_item?select=*&order=rank"),
-    rest(`sales_app_day?select=*&date=gte.${addDays(today,-8)}&order=date`) ]);
-  const fuelCost = await rest(`sales_app_fuel_day?select=date,site,grade,litres,cost&date=gte.${addDays(today,-10)}&order=date.desc`);
-  S.live = { today, site, dept, grade, hour, top, recent, fuelCost }; S.liveAt = Date.now();
+  const { status, body } = await dash("live");
+  if (status === 401) throw new AuthError(body.error || "unauthorized");
+  if (!body.ok) throw new Error(body.error || "live failed");
+  S.live = { today: body.today, site: body.site, dept: body.dept, grade: body.grade, hour: body.hour, top: body.top, recent: body.recent, fuelCost: body.fuelCost };
+  S.liveAt = Date.now();
 }
 async function loadHist() {
-  const today = torDate();
-  const m3 = addDays(today.slice(0,8) + "01", -75).slice(0,8) + "01";
-  const [day, dept, fuel] = await Promise.all([
-    rest("sales_app_day?select=*&order=date"),
-    rest(`sales_app_dept_month?select=*&month=gte.${m3}`),
-    rest("sales_app_fuel_month?select=*&order=month") ]);
-  S.hist = { today, day, dept, fuel }; S.histAt = Date.now();
+  const { status, body } = await dash("hist");
+  if (status === 401) throw new AuthError(body.error || "unauthorized");
+  if (!body.ok) throw new Error(body.error || "history failed");
+  S.hist = { today: body.today, day: body.day, dept: body.dept, fuel: body.fuel };
+  S.histAt = Date.now();
 }
 
 // last known fuel cost per litre by site+grade (from the most recent complete day)
@@ -394,13 +478,17 @@ function setUpd() {
 function showErr(e) { const el = $("err"); if (!e) { el.hidden = true; return; } el.hidden = false; el.textContent = "Couldn't refresh: " + (e.message || e) + ". Showing the last data we had."; }
 
 async function refresh(force) {
+  if (!unlocked) return;
   try {
     const jobs = [loadLive()];
     if (force || !S.hist || Date.now() - S.histAt > 15 * 60000 || S.hist.today !== torDate()) jobs.push(loadHist());
     await Promise.all(jobs);
     showErr(null);
     try { localStorage.setItem("mvdash.v1", JSON.stringify({ live:S.live, hist:S.hist, liveAt:S.liveAt, histAt:S.histAt })); } catch {}
-  } catch (e) { showErr(e); }
+  } catch (e) {
+    if (e instanceof AuthError) { lockNow(); return; }
+    showErr(e);
+  }
   setUpd(); renderToday(); renderHistory();
 }
 function setTab(t) {
@@ -409,24 +497,92 @@ function setTab(t) {
   try { localStorage.setItem("mvdash.tab", t); } catch {}
 }
 document.querySelector(".tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
-$("refresh").onclick = () => { $("upd").textContent = "Refreshing…"; refresh(true); };
-try { const c = JSON.parse(localStorage.getItem("mvdash.v1") || "null"); if (c) { Object.assign(S, c); setUpd(); renderToday(); renderHistory(); } } catch {}
-try { setTab(location.hash === "#history" ? "history" : location.hash === "#today" ? "today" : (localStorage.getItem("mvdash.tab") || "today")); } catch { setTab("today"); }
-refresh(true);
-setInterval(() => { if (document.visibilityState === "visible") refresh(false); else setUpd(); }, 60000);
-// fast path: every 10 s read the tiny per-site row; reload the live detail only when a site changed
-let fastBusy = false;
-setInterval(async () => {
-  if (document.visibilityState !== "visible" || fastBusy || !S.live) return;
-  fastBusy = true;
+$("refresh").onclick = () => { if (!unlocked) return; $("upd").textContent = "Refreshing…"; refresh(true); };
+$("lockBtn").onclick = () => lockNow();
+$("gateForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const pin = $("pin1").value;
+  const confirm = $("pin2").value;
+  gateError(null);
+  if (!/^\d{4,8}$/.test(pin)) { gateError("Use 4 to 8 digits."); return; }
+  if (gateMode === "create" && pin !== confirm) { gateError("Those PINs didn't match."); return; }
+  $("gateGo").disabled = true;
   try {
-    const rows = await rest("sales_live_site?select=site,updated_at,net_sales");
-    const sig = (a) => a.map(r => r.site + r.updated_at + r.net_sales).sort().join();
-    if (sig(rows) !== sig(S.live.site)) { await loadLive(); renderToday(); setUpd(); showErr(null); }
-    else renderToday();
-  } catch (e) {} finally { fastBusy = false; }
-}, 10000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - S.liveAt > 30000) refresh(false); });
+    const { status, body } = await dash(gateMode === "create" ? "set" : "unlock", gateMode === "create" ? { pin, confirm } : { pin });
+    clearPins();
+    if (body.ok && body.token) {
+      setSession(body.token);
+      await openApp();
+      return;
+    }
+    if (body.error === "already_set") { showGate("enter"); gateError("A PIN is already set. Enter it, or reset it first if you forgot it."); }
+    else if (body.error === "no_pin") { showGate("create"); }
+    else if (body.error === "locked") { gateError(lockMsg(body.locked_until)); }
+    else if (body.error === "bad_pin") { gateError(body.remaining != null ? "That PIN is wrong. " + body.remaining + " tr" + (body.remaining===1?"y":"ies") + " left." : "That PIN is wrong."); }
+    else if (body.error === "mismatch" || body.error === "bad_pin_format") { gateError(body.error === "mismatch" ? "Those PINs didn't match." : "Use 4 to 8 digits."); }
+    else { gateError("Couldn't continue (" + (body.error || ("HTTP "+status)) + "). Try again."); }
+  } catch (err) {
+    clearPins();
+    gateError("Couldn't reach the server. Check your connection and try again.");
+  } finally { $("gateGo").disabled = false; }
+};
+
+async function openApp() {
+  try {
+    const c = JSON.parse(localStorage.getItem("mvdash.v1") || "null");
+    if (c) { Object.assign(S, c); }
+  } catch {}
+  try { setTab(location.hash === "#history" ? "history" : location.hash === "#today" ? "today" : (localStorage.getItem("mvdash.tab") || "today")); } catch { setTab("today"); }
+  unlocked = true;
+  await refresh(true);
+  if (!unlocked) throw new AuthError("locked");
+  hideGate();
+  renderToday(); renderHistory();
+}
+
+let fastBusy = false;
+function startTimers() {
+  setInterval(() => { if (!unlocked) return; if (document.visibilityState === "visible") refresh(false); else setUpd(); }, 60000);
+  setInterval(async () => {
+    if (!unlocked || document.visibilityState !== "visible" || fastBusy || !S.live) return;
+    fastBusy = true;
+    try {
+      const { status, body } = await dash("check");
+      if (status === 401) { lockNow(); return; }
+      const rows = body.sites || [];
+      const sig = (a) => a.map(r => r.site + r.updated_at + r.net_sales).sort().join();
+      if (sig(rows) !== sig(S.live.site)) { await loadLive(); renderToday(); setUpd(); showErr(null); }
+      else renderToday();
+    } catch (e) {} finally { fastBusy = false; }
+  }, 10000);
+  document.addEventListener("visibilitychange", () => { if (unlocked && document.visibilityState === "visible" && Date.now() - S.liveAt > 30000) refresh(false); });
+}
+
+async function boot() {
+  showGate("loading");
+  const tok = session();
+  if (tok) {
+    try { await openApp(); startTimers(); return; }
+    catch (e) {
+      if (!(e instanceof AuthError)) {
+        // Keep the session and show last data if the network failed.
+        try { await openApp(); } catch {}
+        startTimers();
+        return;
+      }
+      setSession("");
+    }
+  }
+  try {
+    const { body } = await dash("status");
+    showGate(body.pin_set ? "enter" : "create", body);
+  } catch {
+    showGate("enter");
+    gateError("Couldn't reach the server. Check your connection and try again.");
+  }
+  startTimers();
+}
+boot();
 </script>
 </body>
 </html>
