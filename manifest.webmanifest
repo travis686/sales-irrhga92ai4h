@@ -1,0 +1,16 @@
+{
+  "name": "MV Dashboard",
+  "short_name": "MV Dashboard",
+  "description": "Live sales, gross profit and fuel for Mountain View, Bannon's and FCG",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    { "src": "icon-192-20261130.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512-20261130.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512-maskable-20261130.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

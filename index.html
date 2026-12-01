@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MV Dashboard</title>
+<!-- mv-dashboard-v1 -->
+<meta name="application-name" content="MV Dashboard">
+<meta name="apple-mobile-web-app-title" content="MV Dashboard">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1220">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex,nofollow">
+<link rel="apple-touch-icon" href="apple-touch-icon-20261130.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-20261130.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192-20261130.png">
+<link rel="shortcut icon" href="favicon.ico">
+<link rel="manifest" href="manifest.webmanifest?v=20261201">
+<style>
+  :root { --bg:#0b1220; --bg-elev:#151c2e; --bg-card:#1a2338; --line:#2a3550; --text:#f4f1ea; --muted:#9aa6bf;
+    --accent:#f3c84a; --good:#3dd68c; --amber:#f5b942; --amber-bg:#3a2d12; --red:#ff6b6b; --red-bg:#3a1618;
+    --shadow:0 8px 24px rgba(0,0,0,.35); --radius:18px; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; -webkit-font-smoothing:antialiased; }
+  body { min-height:100dvh; padding:env(safe-area-inset-top) 14px calc(16px + env(safe-area-inset-bottom)); }
+  .wrap { max-width:900px; margin:0 auto; }
+  .num { font-variant-numeric:tabular-nums; }
+  header.top { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 2px 6px; }
+  .brand { display:flex; align-items:center; gap:8px; font-weight:700; font-size:17px; }
+  .brand img { width:30px; height:30px; border-radius:8px; background:#fff; }
+  .upd { color:var(--muted); font-size:13px; text-align:right; }
+  .upd button { appearance:none; background:none; border:0; color:var(--accent); font:inherit; padding:4px 0 4px 8px; cursor:pointer; }
+  .tabs { display:flex; gap:6px; background:var(--bg-elev); border:1px solid var(--line); border-radius:12px; padding:4px; margin:4px 0 10px; }
+  .tabs button { flex:1; appearance:none; border:0; background:none; color:var(--muted); font:600 14px/1 inherit; font-family:inherit; padding:9px 0; border-radius:9px; cursor:pointer; }
+  .tabs button.on { background:var(--bg-card); color:var(--text); box-shadow:0 1px 0 var(--line) inset; }
+  .seg { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 8px; }
+  .seg button { appearance:none; border:1px solid var(--line); background:var(--bg-elev); color:var(--muted); font:600 12px/1 inherit; font-family:inherit; padding:7px 11px; border-radius:999px; cursor:pointer; }
+  .seg button.on { color:#111; background:var(--accent); border-color:var(--accent); }
+  .hero { background:var(--bg-card); border:1px solid var(--line); border-radius:var(--radius); padding:14px; box-shadow:var(--shadow); }
+  .hero .lbl { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; font-weight:650; }
+  .big { font-size:clamp(40px,12vw,64px); font-weight:750; letter-spacing:-.04em; line-height:1.05; margin:2px 0 6px; }
+  .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 10px; }
+  .k .l { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .k .v { font-size:19px; font-weight:650; }
+  .k .s { font-size:11px; color:var(--muted); }
+  .cmp { margin-top:8px; font-size:13px; color:var(--muted); }
+  .up { color:var(--good); } .down { color:#ff9a8a; }
+  .cards { display:grid; gap:8px; margin-top:10px; }
+  @media (min-width:760px) { .cards { grid-template-columns:repeat(3,1fr); } }
+  .card { background:var(--bg-card); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; box-shadow:var(--shadow); }
+  .card.stale-amber { background:var(--amber-bg); border-color:var(--amber); }
+  .card.stale-red { background:var(--red-bg); border-color:var(--red); }
+  .card.wait { opacity:.85; }
+  .ch { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .ch h3 { margin:0; font-size:15px; }
+  .age { font-size:12px; color:var(--muted); white-space:nowrap; }
+  .stale-amber .age { color:var(--amber); font-weight:600; } .stale-red .age { color:var(--red); font-weight:600; }
+  .st { font-size:28px; font-weight:700; letter-spacing:-.03em; margin:4px 0 6px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; }
+  .note { font-size:12px; color:var(--muted); margin-top:6px; }
+  section.box { margin-top:12px; background:var(--bg-elev); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; }
+  section.box h2 { margin:0 0 6px; font-size:12px; color:var(--muted); font-weight:650; letter-spacing:.08em; text-transform:uppercase; display:flex; justify-content:space-between; align-items:center; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:right; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:4px 4px; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { text-align:left; }
+  td { text-align:right; padding:5px 4px; border-bottom:1px solid rgba(42,53,80,.6); font-variant-numeric:tabular-nums; }
+  td:first-child { max-width:46vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  tr.tot td { font-weight:700; border-top:1px solid var(--line); }
+  .bars { display:flex; align-items:flex-end; gap:3px; height:120px; padding-top:6px; }
+  .bar { flex:1; background:linear-gradient(180deg,var(--accent),#c99a1e); border-radius:4px 4px 0 0; min-height:1px; position:relative; }
+  .bar.dim { background:#3b4766; }
+  .barlbl { display:flex; gap:3px; font-size:9px; color:var(--muted); margin-top:3px; }
+  .barlbl span { flex:1; text-align:center; overflow:hidden; }
+  .mix { display:flex; height:12px; border-radius:6px; overflow:hidden; margin:6px 0 4px; }
+  .mix div { height:100%; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; color:var(--muted); }
+  .legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+  .muted { color:var(--muted); }
+  .err { color:var(--red); font-size:13px; margin:6px 0; }
+  footer { color:var(--muted); font-size:11px; margin:16px 2px 4px; line-height:1.5; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><img src="icon-192-20261130.png" alt=""><span>MV Dashboard</span></div>
+    <div class="upd"><span id="upd">Loading…</span><button type="button" id="refresh">Refresh</button></div>
+  </header>
+  <div class="tabs"><button type="button" data-tab="today" class="on">Today</button><button type="button" data-tab="history">History</button></div>
+  <div id="err" class="err" hidden></div>
+
+  <main id="today">
+    <div class="hero">
+      <div class="lbl" id="heroLbl">All sites · today so far</div>
+      <div class="big num" id="heroRev">—</div>
+      <div class="kpis">
+        <div class="k"><div class="l">Gross profit</div><div class="v num" id="heroGp">—</div><div class="s" id="heroGpS"></div></div>
+        <div class="k"><div class="l">GP %</div><div class="v num" id="heroGpp">—</div><div class="s">of known-cost sales</div></div>
+        <div class="k"><div class="l">Fuel litres</div><div class="v num" id="heroL">—</div><div class="s" id="heroLS"></div></div>
+        <div class="k"><div class="l">In-store</div><div class="v num" id="heroIn">—</div><div class="s" id="heroInS"></div></div>
+        <div class="k"><div class="l">Transactions</div><div class="v num" id="heroTx">—</div><div class="s" id="heroTxS"></div></div>
+        <div class="k"><div class="l">Fuel margin</div><div class="v num" id="heroCpl">—</div><div class="s">¢ per litre</div></div>
+      </div>
+      <div class="cmp" id="heroCmp"></div>
+    </div>
+    <div class="cards" id="cards"></div>
+
+    <section class="box"><h2>Hourly sales <span class="seg" id="hourSeg" style="margin:0"></span></h2>
+      <div class="bars" id="hourBars"></div><div class="barlbl" id="hourLbl"></div>
+      <div class="note" id="hourNote"></div></section>
+
+    <section class="box"><h2>Departments <span class="seg" id="deptSeg" style="margin:0"></span></h2>
+      <div class="mix" id="mixBar"></div><div class="legend" id="mixLegend"></div>
+      <table id="deptTbl"></table>
+      <div class="note">Lottery is mostly face value, so it inflates revenue with little profit. FCG merchandise has no cost data in Square, so its GP shows n/a.</div></section>
+
+    <section class="box"><h2>Fuel by grade</h2><table id="fuelTbl"></table>
+      <div class="note" id="fuelNote"></div></section>
+
+    <section class="box"><h2>Top items today <span class="seg" id="topSeg" style="margin:0"></span></h2><table id="topTbl"></table></section>
+  </main>
+
+  <main id="history" hidden>
+    <div class="seg" id="hSiteSeg"></div>
+    <section class="box"><h2>Month to date vs last month</h2><div id="mtd"></div></section>
+    <section class="box"><h2>Trend <span class="seg" id="rangeSeg" style="margin:0"></span></h2>
+      <div class="bars" id="hBars"></div><div class="barlbl" id="hLbl"></div>
+      <table id="hTbl" style="margin-top:8px"></table></section>
+    <section class="box"><h2 id="hDeptTitle">Departments this month</h2>
+      <div class="mix" id="hMix"></div><div class="legend" id="hMixLegend"></div>
+      <table id="hDeptTbl"></table></section>
+    <section class="box"><h2>Fuel by grade, by month</h2><table id="hFuelTbl"></table></section>
+  </main>
+
+  <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every minute. History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Times are Toronto time.</footer>
+</div>
+<script>
+const SUPABASE_URL = "https://lohzceuhhblspjunnamu.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxvaHpjZXVoaGJsc3BqdW5uYW11Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MTY5MjAsImV4cCI6MjEwOTQ5MjkyMH0.ZGUn5xdL00nxHbkZgeyBEKcdPEuMFi_EqYXD8FvcBm8";
+const SITES = ["MV","Ban","FCG"];
+const SITE_NAME = { MV:"Mountain View", Ban:"Bannon's", FCG:"First Class Gas" };
+const CAT_COL = { fuel:"#f3c84a", tobacco:"#e07a5f", cannabis:"#3dd68c", lottery:"#7aa2f7", other:"#9aa6bf" };
+const CAT_NAME = { fuel:"Fuel", tobacco:"Tobacco & nicotine", cannabis:"Cannabis", lottery:"Lottery", other:"Other merch" };
+const TZ = "America/Toronto";
+const $ = (id) => document.getElementById(id);
+let S = { live:null, hist:null, liveAt:0, histAt:0, tab:"today", hourSite:"ALL", deptSite:"ALL", topSite:"ALL", hSite:"ALL", range:"day" };
+
+const fmt$ = (v, d=0) => v==null||isNaN(v) ? "—" : (v<0?"-":"") + "$" + Math.abs(v).toLocaleString("en-CA",{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmtN = (v, d=0) => v==null||isNaN(v) ? "—" : Number(v).toLocaleString("en-CA",{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmtP = (v, d=1) => v==null||!isFinite(v) ? "n/a" : (v*100).toFixed(d) + "%";
+const sum = (a, f) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function torDate(d = new Date()) { return new Intl.DateTimeFormat("en-CA",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit"}).format(d); }
+function addDays(iso, n) { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0,10); }
+function torTime(iso) { return new Date(iso).toLocaleTimeString("en-CA",{timeZone:TZ,hour:"numeric",minute:"2-digit"}); }
+function wkday(iso) { return new Date(iso + "T12:00:00Z").toLocaleDateString("en-CA",{weekday:"short",timeZone:"UTC"}); }
+function shortDate(iso) { return new Date(iso + "T12:00:00Z").toLocaleDateString("en-CA",{month:"short",day:"numeric",timeZone:"UTC"}); }
+function pct(a, b) { if (!b) return ""; const p = (a - b) / b; return `<span class="${p>=0?"up":"down"}">${p>=0?"▲":"▼"} ${Math.abs(p*100).toFixed(1)}%</span>`; }
+
+async function rest(path) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + SUPABASE_ANON_KEY }, cache: "no-store" });
+  if (!r.ok) throw new Error(`${path.split("?")[0]}: HTTP ${r.status}`);
+  return r.json();
+}
+
+async function loadLive() {
+  const today = torDate();
+  const [site, dept, grade, hour, top, recent] = await Promise.all([
+    rest("sales_live_site?select=*"), rest("sales_live_dept?select=*"), rest("sales_live_fuel_grade?select=*"),
+    rest("sales_live_hour?select=*"), rest("sales_live_top_item?select=*&order=rank"),
+    rest(`sales_app_day?select=*&date=gte.${addDays(today,-8)}&order=date`) ]);
+  const fuelCost = await rest(`sales_app_fuel_day?select=date,site,grade,litres,cost&date=gte.${addDays(today,-10)}&order=date.desc`);
+  S.live = { today, site, dept, grade, hour, top, recent, fuelCost }; S.liveAt = Date.now();
+}
+async function loadHist() {
+  const today = torDate();
+  const m3 = addDays(today.slice(0,8) + "01", -75).slice(0,8) + "01";
+  const [day, dept, fuel] = await Promise.all([
+    rest("sales_app_day?select=*&order=date"),
+    rest(`sales_app_dept_month?select=*&month=gte.${m3}`),
+    rest("sales_app_fuel_month?select=*&order=month") ]);
+  S.hist = { today, day, dept, fuel }; S.histAt = Date.now();
+}
+
+// last known fuel cost per litre by site+grade (from the most recent complete day)
+function costPerL(site, grade) {
+  const rows = (S.live?.fuelCost || []).filter(r => r.site === site && r.grade === grade && Number(r.litres) > 0 && Number(r.cost) > 0);
+  return rows.length ? Number(rows[0].cost) / Number(rows[0].litres) : null;
+}
+function liveSite(code) {
+  const L = S.live, r = L.site.find(x => x.site === code);
+  const ok = r && r.business_date === L.today;
+  if (!ok) return { code, waiting: true, row: r };
+  const grades = L.grade.filter(g => g.site === code);
+  let fuelGp = 0, fuelEst = false, fuelKnownSales = 0;
+  for (const g of grades) {
+    const amt = Number(g.amount)||0, lit = Number(g.litres)||0, cost = Number(g.cost)||0, zc = Number(g.zero_cost_sales)||0;
+    if (cost > 0 && zc < 0.005) { fuelGp += amt - cost; fuelKnownSales += amt; }
+    else { const c = costPerL(code, g.grade); if (c != null) { fuelGp += amt - c * lit; fuelKnownSales += amt; fuelEst = true; } }
+  }
+  const instoreGp = code === "FCG" ? null : Number(r.instore_gp)||0;
+  const instoreKnown = code === "FCG" ? 0 : (Number(r.instore_sales)||0) - (Number(r.instore_zero_cost_sales)||0);
+  const gp = fuelGp + (instoreGp || 0);
+  const known = fuelKnownSales + instoreKnown;
+  const lit = Number(r.fuel_litres)||0;
+  return { code, waiting:false, row:r, net:Number(r.net_sales)||0, fuel:Number(r.fuel_sales)||0, litres:lit, instore:Number(r.instore_sales)||0,
+    tx:Number(r.transactions)||0, itx:Number(r.instore_transactions)||0, fuelGp, fuelEst, instoreGp, gp, known,
+    cpl: lit > 0 ? fuelGp / lit * 100 : null, lottery:Number(r.lottery_sales)||0 };
+}
+function ageClass(iso) { const m = (Date.now() - new Date(iso).getTime()) / 60000; return m > 10 ? "stale-red" : m > 3 ? "stale-amber" : ""; }
+function ageText(iso) { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : torTime(iso); }
+
+function segButtons(el, opts, cur, cb) {
+  el.innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${v===cur?"on":""}">${l}</button>`).join("");
+  el.onclick = (e) => { const b = e.target.closest("button"); if (b) cb(b.dataset.v); };
+}
+const SITE_OPTS = [["ALL","All"],["MV","MV"],["Ban","Bannon's"],["FCG","FCG"]];
+
+function renderToday() {
+  const L = S.live; if (!L) return;
+  const per = SITES.map(liveSite), live = per.filter(p => !p.waiting);
+  const T = { net:sum(live,p=>p.net), gp:sum(live,p=>p.gp), known:sum(live,p=>p.known), litres:sum(live,p=>p.litres), fuel:sum(live,p=>p.fuel),
+    instore:sum(live,p=>p.instore), tx:sum(live,p=>p.tx), itx:sum(live,p=>p.itx), fuelGp:sum(live,p=>p.fuelGp), instoreGp:sum(live,p=>p.instoreGp||0) };
+  $("heroLbl").textContent = `All sites · ${wkday(L.today)} ${shortDate(L.today)} so far` + (live.length < 3 ? ` · ${live.length} of 3 sites reporting` : "");
+  $("heroRev").textContent = fmt$(T.net);
+  $("heroGp").textContent = fmt$(T.gp); $("heroGpS").textContent = `fuel ${fmt$(T.fuelGp)} · store ${fmt$(T.instoreGp)}`;
+  $("heroGpp").textContent = fmtP(T.known ? T.gp / T.known : null);
+  $("heroL").textContent = fmtN(T.litres); $("heroLS").textContent = `fuel ${fmt$(T.fuel)}`;
+  $("heroIn").textContent = fmt$(T.instore); $("heroInS").textContent = T.itx ? `basket ${fmt$(T.instore / T.itx, 2)}` : "";
+  $("heroTx").textContent = fmtN(T.tx); $("heroTxS").textContent = T.tx ? `avg ${fmt$(T.net / T.tx, 2)}` : "";
+  $("heroCpl").textContent = T.litres ? (T.fuelGp / T.litres * 100).toFixed(1) + "¢" : "—";
+  const lw = L.recent.filter(r => r.date === addDays(L.today, -7)), yd = L.recent.filter(r => r.date === addDays(L.today, -1));
+  const lwNet = sum(lw, r => r.net_sales), ydNet = sum(yd, r => r.net_sales);
+  $("heroCmp").innerHTML = (lw.length ? `Last ${wkday(addDays(L.today,-7))} (${shortDate(addDays(L.today,-7))}) full day: <b class="num">${fmt$(lwNet)}</b>` : "") +
+    (yd.length ? ` · Yesterday: <b class="num">${fmt$(ydNet)}</b>` : "") + (T.net && lwNet ? ` · today is at ${(T.net / lwNet * 100).toFixed(0)}% of last week's full day` : "");
+
+  $("cards").innerHTML = per.map(p => {
+    const lwS = lw.find(r => r.site === p.code);
+    if (p.waiting) {
+      const msg = p.row ? `Last report ${ageText(p.row.as_of)} (${p.row.business_date})` : "No report yet";
+      return `<div class="card wait"><div class="ch"><h3>${SITE_NAME[p.code]}</h3><span class="age">waiting for till</span></div>
+        <div class="st muted">—</div><div class="note">${esc(msg)}. Numbers appear after the first sale of the day is read${p.code==="FCG"?" from Square":" from the till"}.</div></div>`;
+    }
+    const r = p.row, cls = ageClass(r.as_of);
+    return `<div class="card ${cls}"><div class="ch"><h3>${SITE_NAME[p.code]}</h3><span class="age">updated ${ageText(r.as_of)}</span></div>
+      <div class="st num">${fmt$(p.net)}</div>
+      <div class="grid2">
+        <div class="k"><div class="l">Gross profit</div><div class="v num">${fmt$(p.gp)}</div><div class="s">${fmtP(p.known ? p.gp / p.known : null)} GP${p.code==="FCG"?" · fuel only":""}</div></div>
+        <div class="k"><div class="l">In-store</div><div class="v num">${fmt$(p.instore)}</div><div class="s">${p.code==="FCG" ? "GP n/a (no cost)" : "GP " + fmt$(p.instoreGp) + " · " + fmtP((p.instore - (Number(r.instore_zero_cost_sales)||0)) ? p.instoreGp / (p.instore - (Number(r.instore_zero_cost_sales)||0)) : null)}</div></div>
+        <div class="k"><div class="l">Fuel</div><div class="v num">${fmtN(p.litres)} L</div><div class="s">${fmt$(p.fuel)} · ${p.cpl==null?"—":p.cpl.toFixed(1)+"¢/L"}${p.fuelEst?" est.":""}</div></div>
+        <div class="k"><div class="l">Transactions</div><div class="v num">${fmtN(p.tx)}</div><div class="s">avg ${p.tx?fmt$(p.net/p.tx,2):"—"}${p.itx?" · store basket "+fmt$(p.instore/p.itx,2):""}</div></div>
+      </div>
+      <div class="note">${lwS ? `Last ${wkday(lwS.date)} full day ${fmt$(lwS.net_sales)}` : ""}${p.lottery ? ` · lottery ${fmt$(p.lottery)} in revenue` : ""}${r.last_txn_at ? ` · last sale ${torTime(r.last_txn_at)}` : ""}</div></div>`;
+  }).join("");
+
+  // hourly
+  segButtons($("hourSeg"), SITE_OPTS, S.hourSite, v => { S.hourSite = v; renderToday(); });
+  const okSites = live.map(p => p.code);
+  const hrs = L.hour.filter(h => okSites.includes(h.site) && (S.hourSite === "ALL" || h.site === S.hourSite));
+  const byH = Array.from({length:24}, (_, h) => sum(hrs.filter(x => x.hour === h), x => x.amount));
+  const txH = Array.from({length:24}, (_, h) => sum(hrs.filter(x => x.hour === h), x => x.txns));
+  const nowH = Number(new Intl.DateTimeFormat("en-CA",{timeZone:TZ,hour:"numeric",hourCycle:"h23"}).format(new Date()));
+  const h0 = Math.min(6, ...byH.map((v,i)=>v?i:24)), h1 = Math.max(nowH, 22);
+  const mx = Math.max(1, ...byH);
+  let bars = "", lbl = "";
+  for (let h = h0; h <= h1; h++) { bars += `<div class="bar ${h>nowH?"dim":""}" style="height:${byH[h]/mx*100}%" title="${h}:00 ${fmt$(byH[h])} · ${txH[h]} tx"></div>`; lbl += `<span>${h%3===0?(h%12||12)+(h<12?"a":"p"):""}</span>`; }
+  $("hourBars").innerHTML = bars; $("hourLbl").innerHTML = lbl;
+  const pk = byH.indexOf(Math.max(...byH));
+  $("hourNote").textContent = byH.some(v=>v) ? `Busiest hour so far: ${(pk%12||12)}${pk<12?" AM":" PM"} (${fmt$(byH[pk])}, ${txH[pk]} transactions).` : "No sales yet today.";
+
+  // departments
+  segButtons($("deptSeg"), SITE_OPTS, S.deptSite, v => { S.deptSite = v; renderToday(); });
+  const dRows = L.dept.filter(d => okSites.includes(d.site) && (S.deptSite === "ALL" || d.site === S.deptSite));
+  renderDeptTable(dRows.map(d => ({ dept:d.dept, site:d.site, category:d.category || (d.is_fuel?"fuel":"other"), amount:+d.amount, qty:+d.qty,
+    gp: d.site==="FCG" ? null : +d.gp, known: d.site==="FCG" ? 0 : (+d.amount) - (+d.zero_cost_sales||0) })), $("deptTbl"), $("mixBar"), $("mixLegend"), S.deptSite === "ALL");
+
+  // fuel
+  const gRows = L.grade.filter(g => okSites.includes(g.site));
+  const gs = {};
+  for (const g of gRows) {
+    const k = g.grade; gs[k] = gs[k] || { litres:0, amount:0, gp:0, est:false, known:0 };
+    const amt = +g.amount||0, lit = +g.litres||0, cost = +g.cost||0, zc = +g.zero_cost_sales||0;
+    gs[k].litres += lit; gs[k].amount += amt;
+    if (cost > 0 && zc < .005) { gs[k].gp += amt - cost; gs[k].known += lit; }
+    else { const c = costPerL(g.site, g.grade); if (c != null) { gs[k].gp += amt - c * lit; gs[k].known += lit; gs[k].est = true; } }
+  }
+  const order = ["Regular","Mid","Prem","Diesel","Dyed Diesel"];
+  const keys = Object.keys(gs).sort((a,b) => (order.indexOf(a)+99)%99 - (order.indexOf(b)+99)%99);
+  $("fuelTbl").innerHTML = `<tr><th>Grade</th><th>Litres</th><th>Sales</th><th>$/L</th><th>Margin</th></tr>` +
+    keys.map(k => { const g = gs[k]; return `<tr><td>${esc(k)}</td><td>${fmtN(g.litres)}</td><td>${fmt$(g.amount)}</td><td>${g.litres?(g.amount/g.litres).toFixed(3):"—"}</td><td>${g.known?(g.gp/g.known*100).toFixed(1)+"¢"+(g.est?"*":""):"—"}</td></tr>`; }).join("") +
+    (keys.length ? `<tr class="tot"><td>Total</td><td>${fmtN(sum(keys,k=>gs[k].litres))}</td><td>${fmt$(sum(keys,k=>gs[k].amount))}</td><td></td><td>${T.litres?(T.fuelGp/T.litres*100).toFixed(1)+"¢":"—"}</td></tr>` : `<tr><td colspan="5" class="muted">No fuel sold yet today.</td></tr>`);
+  $("fuelNote").textContent = "Margin is cents per litre. * = estimated from the last known cost per litre (FCG, or when the till has no cost on the line).";
+
+  // top items
+  segButtons($("topSeg"), SITE_OPTS, S.topSite, v => { S.topSite = v; renderToday(); });
+  const tAgg = {};
+  for (const t of L.top.filter(t => okSites.includes(t.site) && (S.topSite === "ALL" || t.site === S.topSite))) {
+    const k = t.name; tAgg[k] = tAgg[k] || { qty:0, amount:0, gp:0, gpKnown:true, sites:new Set() };
+    tAgg[k].qty += +t.qty||0; tAgg[k].amount += +t.amount||0; if (t.gp == null) tAgg[k].gpKnown = false; else tAgg[k].gp += +t.gp; tAgg[k].sites.add(t.site);
+  }
+  const tops = Object.entries(tAgg).sort((a,b) => b[1].amount - a[1].amount).slice(0, 15);
+  $("topTbl").innerHTML = `<tr><th>Item</th><th>Qty</th><th>Sales</th><th>GP</th></tr>` + (tops.length ? tops.map(([n, t]) =>
+    `<tr><td title="${esc(n)}">${esc(n)}${S.topSite==="ALL"?` <span class="muted">${[...t.sites].join("/")}</span>`:""}</td><td>${fmtN(t.qty)}</td><td>${fmt$(t.amount)}</td><td>${t.gpKnown?fmt$(t.gp):"n/a"}</td></tr>`).join("") : `<tr><td colspan="4" class="muted">No in-store sales yet today.</td></tr>`);
+}
+
+function renderDeptTable(rows, tbl, mixEl, legEl, groupAllSites) {
+  const agg = {};
+  for (const r of rows) {
+    const k = r.dept; agg[k] = agg[k] || { dept:k, category:r.category, amount:0, qty:0, gp:0, known:0, gpNA:false };
+    agg[k].amount += r.amount||0; agg[k].qty += r.qty||0;
+    if (r.gp == null) agg[k].gpNA = true; else { agg[k].gp += r.gp; agg[k].known += r.known||0; }
+  }
+  const list = Object.values(agg).sort((a,b) => b.amount - a.amount);
+  const cats = {}; for (const d of list) cats[d.category] = (cats[d.category]||0) + d.amount;
+  const tot = Object.values(cats).reduce((a,b)=>a+Math.max(0,b),0) || 1;
+  mixEl.innerHTML = Object.keys(CAT_NAME).filter(c=>cats[c]>0).map(c => `<div style="width:${cats[c]/tot*100}%;background:${CAT_COL[c]}"></div>`).join("");
+  legEl.innerHTML = Object.keys(CAT_NAME).filter(c=>cats[c]>0).map(c => `<span><i style="background:${CAT_COL[c]}"></i>${CAT_NAME[c]} ${fmt$(cats[c])} (${(cats[c]/tot*100).toFixed(0)}%)</span>`).join("");
+  const gpT = sum(list.filter(d=>!d.gpNA||d.known), d => d.gp), knT = sum(list, d => d.known);
+  tbl.innerHTML = `<tr><th>Department</th><th>Sales</th><th>GP</th><th>GP %</th></tr>` + (list.length ? list.map(d =>
+    `<tr><td title="${esc(d.dept)}"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${CAT_COL[d.category]||CAT_COL.other};margin-right:6px"></i>${esc(d.dept)}</td><td>${fmt$(d.amount)}</td><td>${d.gpNA && !d.known ? "n/a" : fmt$(d.gp)}</td><td>${d.known ? fmtP(d.gp/d.known) : "n/a"}</td></tr>`).join("") +
+    `<tr class="tot"><td>Total</td><td>${fmt$(sum(list,d=>d.amount))}</td><td>${fmt$(gpT)}</td><td>${knT?fmtP(gpT/knT):"n/a"}</td></tr>` : `<tr><td colspan="4" class="muted">No sales yet.</td></tr>`);
+}
+
+function dayGp(r) { return (Number(r.fuel_gp)||0) + (Number(r.instore_gp)||0); }
+function dayKnown(r) { return (Number(r.fuel_gp)!=null && r.fuel_litres ? Number(r.fuel_sales)||0 : 0) + (Number(r.instore_known_sales)||0); }
+function renderHistory() {
+  const H = S.hist; if (!H) return;
+  segButtons($("hSiteSeg"), SITE_OPTS, S.hSite, v => { S.hSite = v; renderHistory(); });
+  segButtons($("rangeSeg"), [["day","Day"],["week","Week"],["month","Month"]], S.range, v => { S.range = v; renderHistory(); });
+  const rows = H.day.filter(r => S.hSite === "ALL" || r.site === S.hSite);
+  const last = rows.reduce((m, r) => r.date > m ? r.date : m, "");
+  if (!last) { $("mtd").innerHTML = '<div class="muted">No history.</div>'; return; }
+  // MTD vs same days last month
+  const mStart = last.slice(0,8) + "01", dayN = Number(last.slice(8,10));
+  const pm = addDays(mStart, -1).slice(0,8) + "01";
+  const pmEnd = (() => { const e = addDays(pm, dayN - 1); return e.slice(0,7) === pm.slice(0,7) ? e : addDays(mStart, -1); })();
+  const cur = rows.filter(r => r.date >= mStart && r.date <= last), prv = rows.filter(r => r.date >= pm && r.date <= pmEnd);
+  const prvFull = rows.filter(r => r.date >= pm && r.date < mStart);
+  const agg = (a) => ({ net:sum(a,r=>r.net_sales), gp:sum(a,dayGp), known:sum(a,dayKnown), lit:sum(a,r=>r.fuel_litres), ins:sum(a,r=>r.non_fuel_sales), fuel:sum(a,r=>r.fuel_sales), tx:sum(a,r=>r.transactions), lot:sum(a,r=>r.lottery_sales) });
+  const C = agg(cur), P = agg(prv), PF = agg(prvFull);
+  const mName = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-CA",{month:"long",timeZone:"UTC"});
+  const line = (l, c, p, f) => `<tr><td>${l}</td><td>${f(c)}</td><td>${f(p)}</td><td>${pct(c,p)}</td></tr>`;
+  $("mtd").innerHTML = `<table><tr><th></th><th>${mName(mStart)} 1–${dayN}</th><th>${mName(pm)} 1–${Number(pmEnd.slice(8,10))}</th><th>Change</th></tr>
+    ${line("Revenue", C.net, P.net, v=>fmt$(v))}${line("Gross profit", C.gp, P.gp, v=>fmt$(v))}
+    <tr><td>GP %</td><td>${fmtP(C.known?C.gp/C.known:null)}</td><td>${fmtP(P.known?P.gp/P.known:null)}</td><td></td></tr>
+    ${line("Fuel litres", C.lit, P.lit, v=>fmtN(v))}${line("Fuel sales", C.fuel, P.fuel, v=>fmt$(v))}${line("In-store sales", C.ins, P.ins, v=>fmt$(v))}
+    ${line("Transactions", C.tx, P.tx, v=>fmtN(v))}${line("Lottery (in revenue)", C.lot, P.lot, v=>fmt$(v))}</table>
+    <div class="note">Complete through ${wkday(last)} ${shortDate(last)}. ${mName(pm)} full month: ${fmt$(PF.net)} revenue, ${fmt$(PF.gp)} GP. Month-end pace: ${fmt$(C.net / dayN * Number(new Date(Date.UTC(+last.slice(0,4), +last.slice(5,7), 0)).getUTCDate()))}.${S.hSite==="FCG"||S.hSite==="ALL"?" FCG GP is fuel only (Square has no merchandise cost).":""}</div>`;
+
+  // trend
+  const buckets = {};
+  const keyOf = (d) => S.range === "day" ? d : S.range === "month" ? d.slice(0,7) : (() => { const x = new Date(d + "T12:00:00Z"); const wd = (x.getUTCDay() + 6) % 7; return addDays(d, -wd); })();
+  for (const r of rows) { const k = keyOf(r.date); (buckets[k] = buckets[k] || []).push(r); }
+  let ks = Object.keys(buckets).sort();
+  ks = ks.slice(-(S.range === "day" ? 21 : S.range === "week" ? 13 : 12));
+  const vals = ks.map(k => agg(buckets[k]));
+  const mx = Math.max(1, ...vals.map(v => v.net));
+  $("hBars").innerHTML = vals.map((v, i) => `<div class="bar" style="height:${v.net/mx*100}%" title="${ks[i]} ${fmt$(v.net)}"></div>`).join("");
+  const lab = (k) => S.range === "day" ? wkday(k).slice(0,1) + k.slice(8) : S.range === "week" ? shortDate(k) : new Date(k + "-15T12:00:00Z").toLocaleDateString("en-CA",{month:"short",timeZone:"UTC"});
+  $("hLbl").innerHTML = ks.map((k, i) => `<span>${(S.range!=="week" || i % 2 === 0) ? lab(k) : ""}</span>`).join("");
+  $("hTbl").innerHTML = `<tr><th>${S.range==="day"?"Day":S.range==="week"?"Week of":"Month"}</th><th>Revenue</th><th>GP</th><th>GP %</th><th>Litres</th></tr>` +
+    ks.map((k, i) => ({k, v: vals[i]})).reverse().map(({k, v}) => `<tr><td>${S.range==="day"?wkday(k)+" "+shortDate(k):S.range==="week"?shortDate(k):lab(k)+" "+k.slice(0,4)}${buckets[k].some(r=>!r.complete_pull)?' <span class="muted">partial</span>':""}</td><td>${fmt$(v.net)}</td><td>${fmt$(v.gp)}</td><td>${fmtP(v.known?v.gp/v.known:null)}</td><td>${fmtN(v.lit)}</td></tr>`).join("");
+
+  // departments this month
+  const dm = H.dept.filter(d => d.month === mStart && (S.hSite === "ALL" || d.site === S.hSite));
+  $("hDeptTitle").textContent = `Departments · ${mName(mStart)} to date`;
+  renderDeptTable(dm.map(d => ({ dept:d.dept, category:d.category, amount:+d.amount, qty:+d.qty, gp:d.gp==null?null:+d.gp, known:d.known_sales==null?0:+d.known_sales })), $("hDeptTbl"), $("hMix"), $("hMixLegend"));
+
+  // fuel by month
+  const fm = H.fuel.filter(f => S.hSite === "ALL" || f.site === S.hSite);
+  const months = [...new Set(fm.map(f => f.month))].sort().reverse().slice(0, 4);
+  let h = `<tr><th>Month · grade</th><th>Litres</th><th>Sales</th><th>¢/L margin</th></tr>`;
+  for (const m of months) {
+    const g = {}; for (const f of fm.filter(f => f.month === m)) { g[f.grade] = g[f.grade] || {l:0,a:0,gp:0}; g[f.grade].l += +f.litres||0; g[f.grade].a += +f.amount||0; g[f.grade].gp += +f.gp||0; }
+    const tl = sum(Object.values(g), x=>x.l), ta = sum(Object.values(g), x=>x.a), tg = sum(Object.values(g), x=>x.gp);
+    h += `<tr class="tot"><td>${new Date(m + "T12:00:00Z").toLocaleDateString("en-CA",{month:"long",year:"numeric",timeZone:"UTC"})}${m===mStart?" (to date)":""}</td><td>${fmtN(tl)}</td><td>${fmt$(ta)}</td><td>${tl?(tg/tl*100).toFixed(1)+"¢":"—"}</td></tr>`;
+    for (const [k, x] of Object.entries(g).sort((a,b)=>b[1].l-a[1].l)) h += `<tr><td>&nbsp;&nbsp;${esc(k)}</td><td>${fmtN(x.l)}</td><td>${fmt$(x.a)}</td><td>${x.l?(x.gp/x.l*100).toFixed(1)+"¢":"—"}</td></tr>`;
+  }
+  $("hFuelTbl").innerHTML = h;
+}
+
+function setUpd() {
+  const t = S.liveAt || S.histAt;
+  $("upd").textContent = t ? "Updated " + new Date(t).toLocaleTimeString("en-CA",{timeZone:TZ,hour:"numeric",minute:"2-digit"}) : "Loading…";
+}
+function showErr(e) { const el = $("err"); if (!e) { el.hidden = true; return; } el.hidden = false; el.textContent = "Couldn't refresh: " + (e.message || e) + ". Showing the last data we had."; }
+
+async function refresh(force) {
+  try {
+    const jobs = [loadLive()];
+    if (force || !S.hist || Date.now() - S.histAt > 15 * 60000 || S.hist.today !== torDate()) jobs.push(loadHist());
+    await Promise.all(jobs);
+    showErr(null);
+    try { localStorage.setItem("mvdash.v1", JSON.stringify({ live:S.live, hist:S.hist, liveAt:S.liveAt, histAt:S.histAt })); } catch {}
+  } catch (e) { showErr(e); }
+  setUpd(); renderToday(); renderHistory();
+}
+function setTab(t) {
+  S.tab = t; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  $("today").hidden = t !== "today"; $("history").hidden = t !== "history";
+  try { localStorage.setItem("mvdash.tab", t); } catch {}
+}
+document.querySelector(".tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) setTab(b.dataset.tab); };
+$("refresh").onclick = () => { $("upd").textContent = "Refreshing…"; refresh(true); };
+try { const c = JSON.parse(localStorage.getItem("mvdash.v1") || "null"); if (c) { Object.assign(S, c); setUpd(); renderToday(); renderHistory(); } setTab(localStorage.getItem("mvdash.tab") || "today"); } catch {}
+refresh(true);
+setInterval(() => { if (document.visibilityState === "visible") refresh(false); else setUpd(); }, 60000);
+setInterval(() => { if (S.live) renderToday(); }, 30000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - S.liveAt > 30000) refresh(false); });
+</script>
+</body>
+</html>
