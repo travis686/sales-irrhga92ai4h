@@ -196,7 +196,9 @@ async function handleLive(sb: SupabaseClient): Promise<Response> {
       sel(sb, "sales_app_fuel_day", (q) =>
         q.select("date,site,grade,litres,cost").gte("date", fuelFrom).order("date", { ascending: false })),
     ]);
-    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS });
+    const paceRes = await sb.rpc("sales_dash_pace_curve");
+    const pace = paceRes.error ? null : paceRes.data;
+    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, pace });
   } catch {
     return json(500, { ok: false, error: "live_failed" });
   }

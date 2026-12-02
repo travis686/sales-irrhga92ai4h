@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MV Dashboard</title>
-<!-- mv-dashboard-v4 -->
+<!-- mv-dashboard-v5 -->
 <meta name="application-name" content="MV Dashboard">
 <meta name="apple-mobile-web-app-title" content="MV Dashboard">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -177,7 +177,7 @@
     <section class="box"><h2>Fuel by grade, by month</h2><table id="hFuelTbl"></table></section>
   </main>
 
-  <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every 10 seconds (Mountain View and Bannon's update within ~5–10 s of a sale; FCG every minute). History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Net income is that gross profit minus a $10,191.80 average daily cost (an average, not actual expenses), then split 75% Kris / 25% Ziad. Times are Toronto time.</footer>
+  <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every 10 seconds (Mountain View and Bannon's update within ~5–10 s of a sale; FCG every minute). History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Net income is that gross profit minus a $10,191.80 average daily cost (an average, not actual expenses). Today's costs so far follow how busy a typical same weekday is by this minute, then the result is split 75% Kris / 25% Ziad. Times are Toronto time.</footer>
 </div>
 <script>
 const SUPABASE_URL = "https://lohzceuhhblspjunnamu.supabase.co";
@@ -272,7 +272,7 @@ async function loadLive() {
   const { status, body } = await dash("live");
   if (status === 401) throw new AuthError(body.error || "unauthorized");
   if (!body.ok) throw new Error(body.error || "live failed");
-  S.live = { today: body.today, site: body.site, dept: body.dept, grade: body.grade, hour: body.hour, top: body.top, recent: body.recent, fuelCost: body.fuelCost, avg_daily_cost: body.avg_daily_cost, unit_holders: body.unit_holders };
+  S.live = { today: body.today, site: body.site, dept: body.dept, grade: body.grade, hour: body.hour, top: body.top, recent: body.recent, fuelCost: body.fuelCost, avg_daily_cost: body.avg_daily_cost, unit_holders: body.unit_holders, pace: body.pace };
   S.liveAt = Date.now();
 }
 async function loadHist() {
@@ -434,10 +434,27 @@ function netCfg() {
   if (!isFinite(cost) || !isFinite(kris) || !isFinite(ziad)) return null;
   return { cost, kris, ziad };
 }
-function torDayFraction(d = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hour:"numeric", minute:"numeric", second:"numeric", hourCycle:"h23" }).formatToParts(d);
+function torClock(d = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, weekday:"short", hour:"numeric", minute:"numeric", second:"numeric", hourCycle:"h23" }).formatToParts(d);
   const n = (t) => Number(parts.find(p => p.type === t)?.value || 0);
-  return Math.min(1, Math.max(0, (n("hour")*3600 + n("minute")*60 + n("second")) / 86400));
+  const wd = (parts.find(p => p.type === "weekday") || {}).value || "";
+  const dowMap = { Sun:0, Mon:1, Tue:2, Wed:3, Thu:4, Fri:5, Sat:6 };
+  return { dow: dowMap[wd], hour: n("hour"), minute: n("minute"), second: n("second") };
+}
+function evenDayFraction(d = new Date()) {
+  const c = torClock(d);
+  return Math.min(1, Math.max(0, (c.hour*3600 + c.minute*60 + c.second) / 86400));
+}
+function typicalShareByMinute(pace, d = new Date()) {
+  if (!pace || !Array.isArray(pace.by_dow)) return null;
+  const c = torClock(d);
+  const row = pace.by_dow.find(x => Number(x.dow) === c.dow);
+  const shares = row && row.hour_share;
+  if (!shares || shares.length !== 24 || c.dow == null) return null;
+  let cum = 0;
+  for (let i = 0; i < c.hour; i++) cum += Number(shares[i]) || 0;
+  const within = (c.minute * 60 + c.second) / 3600;
+  return Math.min(1, Math.max(0, cum + within * (Number(shares[c.hour]) || 0)));
 }
 function fmtNet(v, d=0) {
   const t = fmt$(v, d);
@@ -456,7 +473,7 @@ function shareBlock(n, cfg, label) {
     <div class="k"><div class="l">Ziad (${Math.round(cfg.ziad*100)}%)${label?` · ${label}`:""}</div><div class="v num">${fmtNet(n.ziad, 0)}</div></div>
   </div>`;
 }
-const NET_NOTE = "This is the same all-sites gross profit as the dashboard (in-store + fuel) minus a $10,191.80 average daily cost — an average, not actual expenses. FCG merchandise GP is missing because Square has no item cost, so FCG GP is fuel only. Lottery is mostly face value and adds little profit. Unit-holder splits are 75% Kris / 25% Ziad of net income.";
+const NET_NOTE = "This is the same all-sites gross profit as the dashboard (in-store + fuel) minus a $10,191.80 average daily cost — an average, not actual expenses. Today's costs so far are that daily average times the share of a typical same weekday already earned by this minute (from the last 8 weekdays like today, all sites). Pace uses hourly net sales, interpolated to the minute, because the warehouse does not store gross profit by hour. FCG merchandise GP is missing because Square has no item cost, so FCG GP is fuel only. Lottery is mostly face value and adds little profit. Unit-holder splits are 75% Kris / 25% Ziad of net income.";
 
 function renderNetToday() {
   const el = $("netToday"); if (!el) return;
@@ -464,20 +481,24 @@ function renderNetToday() {
   if (!S.live || !cfg) { el.innerHTML = '<div class="muted">Net income appears after the next refresh.</div>'; return; }
   const per = SITES.map(liveSite), live = per.filter(p => !p.waiting);
   const gp = sum(live, p => p.gp);
-  const frac = Math.max(torDayFraction(), 1/86400);
-  const soFar = netParts(gp, frac, cfg);
-  const onPace = netParts(gp / frac, 1, cfg);
   const nowLbl = new Date().toLocaleTimeString("en-CA",{timeZone:TZ,hour:"numeric",minute:"2-digit"});
+  const share = typicalShareByMinute(S.live.pace);
+  if (share == null) { el.innerHTML = '<div class="muted">Typical-day pace is not available yet. It will appear after the next refresh.</div>'; return; }
+  const soFar = netParts(gp, share, cfg);
+  const tooEarlyBelow = Number(S.live.pace && S.live.pace.too_early_below) || 0.05;
+  const tooEarly = share < tooEarlyBelow;
+  const onPace = tooEarly ? null : netParts(gp / Math.max(share, 1e-6), 1, cfg);
+  const daysUsed = ((S.live.pace.by_dow || []).find(x => Number(x.dow) === torClock().dow) || {}).days_used;
   el.innerHTML = `<div class="lbl">All sites · so far today</div>
     <div class="net-big num">${fmtNet(soFar.net, 0)}</div>
     ${shareBlock(soFar, cfg, "so far")}
     <div class="net-grid">
       <div class="k"><div class="l">Gross profit so far</div><div class="v num">${fmt$(gp, 0)}</div></div>
       <div class="k"><div class="l">Average daily costs</div><div class="v num">${fmt$(cfg.cost, 2)}</div><div class="s">all sites, an average</div></div>
-      <div class="k"><div class="l">Costs so far (prorated)</div><div class="v num">${fmt$(soFar.costs, 0)}</div><div class="s">${(frac*100).toFixed(1)}% of the day · as of ${nowLbl}</div></div>
-      <div class="k"><div class="l">On pace for the full day</div><div class="v num">${fmtNet(onPace.net, 0)}</div><div class="s">if this GP rate continued, minus the full daily average cost</div></div>
+      <div class="k"><div class="l">Costs so far (typical pace)</div><div class="v num">${fmt$(soFar.costs, 0)}</div><div class="s">${(share*100).toFixed(2)}% of a typical weekday by ${nowLbl}${daysUsed?` · last ${daysUsed} weekdays like today`:""}</div></div>
+      <div class="k"><div class="l">On pace for the full day</div><div class="v num">${tooEarly ? "Too early" : fmtNet(onPace.net, 0)}</div><div class="s">${tooEarly ? `typical days have only earned ${(share*100).toFixed(2)}% by now (under ${(tooEarlyBelow*100).toFixed(0)}%), so a full-day projection is not shown` : "this GP vs typical share by now, minus the full daily average cost"}</div></div>
     </div>
-    ${shareBlock(onPace, cfg, "on pace")}
+    ${tooEarly ? "" : shareBlock(onPace, cfg, "on pace")}
     <div class="note">${NET_NOTE}</div>`;
 }
 
