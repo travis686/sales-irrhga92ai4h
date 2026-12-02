@@ -9,11 +9,106 @@ const PIN_RE = /^\d{4,8}$/;
 // Average daily operating cost across all three sites (an average, not actual expenses).
 const AVG_DAILY_COST = 10191.80;
 const UNIT_HOLDERS: Record<string, number> = { Kris: 0.75, Ziad: 0.25 };
-const APP_VERSION = "mv-dashboard-v6";
+const APP_VERSION = "mv-dashboard-v7";
 const cents = (n: number) => Math.round(n * 100) / 100;
 
-async function computeRunRate(sb: SupabaseClient): Promise<Record<string, unknown> | null> {
-  const today = torontoToday();
+type PaceCurve = { by_dow?: { dow: number; hour_share: number[] }[] };
+
+function torontoClock(d = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Toronto",
+    weekday: "short",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const n = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+  const wd = parts.find((p) => p.type === "weekday")?.value || "";
+  const dowMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return { dow: dowMap[wd], hour: n("hour"), minute: n("minute"), second: n("second") };
+}
+
+function typicalShareByMinute(pace: PaceCurve | null | undefined, d = new Date()): number | null {
+  if (!pace || !Array.isArray(pace.by_dow)) return null;
+  const c = torontoClock(d);
+  const row = pace.by_dow.find((x) => Number(x.dow) === c.dow);
+  const shares = row && row.hour_share;
+  if (!shares || shares.length !== 24 || c.dow == null) return null;
+  let cum = 0;
+  for (let i = 0; i < c.hour; i++) cum += Number(shares[i]) || 0;
+  const within = (c.minute * 60 + c.second) / 3600;
+  return Math.min(1, Math.max(0, cum + within * (Number(shares[c.hour]) || 0)));
+}
+
+function costPerLitre(fuelCost: any[], site: string, grade: string): number | null {
+  const rows = (fuelCost || []).filter((r) => r.site === site && r.grade === grade && Number(r.litres) > 0 && Number(r.cost) > 0);
+  return rows.length ? Number(rows[0].cost) / Number(rows[0].litres) : null;
+}
+
+function liveGrossProfit(today: string, sites: any[], grades: any[], fuelCost: any[]): number {
+  let total = 0;
+  for (const code of ["MV", "Ban", "FCG"]) {
+    const r = (sites || []).find((x) => x.site === code);
+    if (!r || r.business_date !== today) continue;
+    let fuelGp = 0;
+    for (const g of (grades || []).filter((x) => x.site === code)) {
+      const amt = Number(g.amount) || 0, lit = Number(g.litres) || 0, cost = Number(g.cost) || 0, zc = Number(g.zero_cost_sales) || 0;
+      if (cost > 0 && zc < 0.005) fuelGp += amt - cost;
+      else {
+        const c = costPerLitre(fuelCost, code, g.grade);
+        if (c != null) fuelGp += amt - c * lit;
+      }
+    }
+    const instoreGp = code === "FCG" ? 0 : (Number(r.instore_gp) || 0);
+    total += fuelGp + instoreGp;
+  }
+  return total;
+}
+
+function finishRunRate(priorDays: number, priorStart: string | null, priorEnd: string | null, priorGp: number, todayGp: number, todayShare: number, asOf: string) {
+  const n = priorDays;
+  if (n < 1 && todayShare <= 0) return null;
+  const priorCosts = AVG_DAILY_COST * n;
+  const priorNet = priorGp - priorCosts;
+  const todayCost = AVG_DAILY_COST * todayShare;
+  const todayNet = todayGp - todayCost;
+  const denom = n + todayShare;
+  const windowNet = priorNet + todayNet;
+  const mrr = denom > 0.001 ? cents((windowNet / denom) * 30) : cents(windowNet);
+  const arr = cents(mrr * 12);
+  return {
+    mrr,
+    arr,
+    kris_mrr: cents(mrr * UNIT_HOLDERS.Kris),
+    ziad_mrr: cents(mrr * UNIT_HOLDERS.Ziad),
+    kris_arr: cents(arr * UNIT_HOLDERS.Kris),
+    ziad_arr: cents(arr * UNIT_HOLDERS.Ziad),
+    prior_days: n,
+    prior_start: priorStart,
+    prior_end: priorEnd,
+    prior_gp: cents(priorGp),
+    prior_costs: cents(priorCosts),
+    prior_net: cents(priorNet),
+    today_gp: cents(todayGp),
+    today_share: Math.round(todayShare * 1e8) / 1e8,
+    today_cost: cents(todayCost),
+    today_net: cents(todayNet),
+    window_days: Math.round(denom * 1e6) / 1e6,
+    window_net: cents(windowNet),
+    includes_today: true,
+    method: "rolling_29_plus_today_paced",
+    arr_method: "mrr_times_12",
+    as_of: asOf,
+  };
+}
+
+// Fresh on every call — no cache. 29 complete days + today live GP and paced cost, scaled to a 30-day month.
+async function computeRunRate(
+  sb: SupabaseClient,
+  ctx?: { today?: string; site?: any[]; grade?: any[]; fuelCost?: any[]; pace?: PaceCurve | null },
+): Promise<Record<string, unknown> | null> {
+  const today = ctx?.today || torontoToday();
   const yesterday = addDays(today, -1);
   const lookbackStart = addDays(yesterday, -89);
   const { data, error } = await sb
@@ -27,33 +122,32 @@ async function computeRunRate(sb: SupabaseClient): Promise<Record<string, unknow
     const gp = (Number(r.fuel_gp) || 0) + (Number(r.instore_gp) || 0);
     byDate.set(r.date, (byDate.get(r.date) || 0) + gp);
   }
-  const windowStart = addDays(yesterday, -29);
+  // Most recent 29 complete days through yesterday (or fewer if history is short).
+  const windowStart = addDays(yesterday, -28);
   const inWindow = [...byDate.keys()].filter((d) => d >= windowStart && d <= yesterday).sort();
   const n = inWindow.length;
-  if (n < 1) return null;
-  const gpWindow = inWindow.reduce((t, d) => t + (byDate.get(d) || 0), 0);
-  const complete30 = n >= 30;
-  const scaledGp = complete30 ? gpWindow : (gpWindow / n) * 30;
-  const costs = AVG_DAILY_COST * 30;
-  const mrr = cents(scaledGp - costs);
-  const arr = cents(mrr * 12);
-  return {
-    mrr,
-    arr,
-    kris_mrr: cents(mrr * UNIT_HOLDERS.Kris),
-    ziad_mrr: cents(mrr * UNIT_HOLDERS.Ziad),
-    kris_arr: cents(arr * UNIT_HOLDERS.Kris),
-    ziad_arr: cents(arr * UNIT_HOLDERS.Ziad),
-    days: n,
-    window_start: inWindow[0],
-    window_end: inWindow[inWindow.length - 1],
-    gp: cents(gpWindow),
-    scaled_gp: cents(scaledGp),
-    costs: cents(costs),
-    complete_30: complete30,
-    method: complete30 ? "last_30_complete_days" : "average_daily_net_times_30",
-    arr_method: "mrr_times_12",
-  };
+  const priorGp = inWindow.reduce((t, d) => t + (byDate.get(d) || 0), 0);
+  const priorStart = inWindow[0] || null;
+  const priorEnd = inWindow[inWindow.length - 1] || null;
+
+  let site = ctx?.site, grade = ctx?.grade, fuelCost = ctx?.fuelCost, pace = ctx?.pace ?? null;
+  if (!site || !grade || !fuelCost || !pace) {
+    const fuelFrom = addDays(today, -10);
+    const [siteRes, gradeRes, fuelRes, paceRes] = await Promise.all([
+      site ? { data: site } : sb.from("sales_live_site").select("*"),
+      grade ? { data: grade } : sb.from("sales_live_fuel_grade").select("*"),
+      fuelCost ? { data: fuelCost } : sb.from("sales_app_fuel_day").select("date,site,grade,litres,cost").gte("date", fuelFrom).order("date", { ascending: false }),
+      pace ? { data: pace, error: null } : sb.rpc("sales_dash_pace_curve"),
+    ]);
+    site = site || siteRes.data || [];
+    grade = grade || gradeRes.data || [];
+    fuelCost = fuelCost || fuelRes.data || [];
+    pace = pace || ((paceRes as any).error ? null : (paceRes as any).data);
+  }
+  const todayGp = liveGrossProfit(today, site, grade, fuelCost);
+  const todayShare = typicalShareByMinute(pace) ?? 0;
+  const asOf = new Date().toISOString();
+  return finishRunRate(n, priorStart, priorEnd, priorGp, todayGp, todayShare, asOf);
 }
 
 
@@ -246,7 +340,7 @@ async function handleLive(sb: SupabaseClient): Promise<Response> {
     ]);
     const paceRes = await sb.rpc("sales_dash_pace_curve");
     const pace = paceRes.error ? null : paceRes.data;
-    const run_rate = await computeRunRate(sb);
+    const run_rate = await computeRunRate(sb, { today, site, grade, fuelCost, pace });
     return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, pace, run_rate, app_version: APP_VERSION });
   } catch {
     return json(500, { ok: false, error: "live_failed" });
