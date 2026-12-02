@@ -180,7 +180,7 @@
   <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every 10 seconds (Mountain View and Bannon's update within ~5–10 s of a sale; FCG every minute). History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Net income is that gross profit minus a $10,191.80 average daily cost (an average, not actual expenses). Today's costs so far follow how busy a typical same weekday is by this minute, then the result is split 75% Kris / 25% Ziad. Times are Toronto time.</footer>
 </div>
 <script>
-const APP_VERSION = "mv-dashboard-v7";
+const APP_VERSION = "mv-dashboard-v8";
 const SUPABASE_URL = "https://lohzceuhhblspjunnamu.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxvaHpjZXVoaGJsc3BqdW5uYW11Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MTY5MjAsImV4cCI6MjEwOTQ5MjkyMH0.ZGUn5xdL00nxHbkZgeyBEKcdPEuMFi_EqYXD8FvcBm8";
 const SITES = ["MV","Ban","FCG"];
@@ -531,14 +531,72 @@ function computeLiveRunRate() {
     includes_today: true, as_of: nowIso
   });
 }
+function computeLiveProjection() {
+  const base = (S.live && S.live.projection) || (S.hist && S.hist.projection) || null;
+  const cfg = netCfg();
+  if (!base || !cfg || base.next_29_gp == null) return base;
+  const todayGp = S.live ? liveTodayGp() : Number(base.today_gp) || 0;
+  const share = (S.live && S.live.pace ? typicalShareByMinute(S.live.pace) : null);
+  const todayShare = share != null ? share : (Number(base.today_share) || 0);
+  const remainingShare = Math.min(1, Math.max(0, 1 - todayShare));
+  const tooEarlyBelow = Number(base.too_early_below) || 0.05;
+  const tooEarly = todayShare < tooEarlyBelow;
+  const forecast = base.weekday_forecast_gp || [];
+  const todayDow = torClock().dow;
+  const remainingGp = (!tooEarly && todayShare > 0.001)
+    ? todayGp * remainingShare / todayShare
+    : (Number(forecast[todayDow]) || 0) * remainingShare;
+  const remainingCost = cfg.cost * remainingShare;
+  const remainingNet = remainingGp - remainingCost;
+  const next29Gp = Number(base.next_29_gp) || 0;
+  const next29Cost = Number(base.next_29_cost) || cfg.cost * 29;
+  const next29Net = next29Gp - next29Cost;
+  const windowDays = remainingShare + 29;
+  const windowGp = remainingGp + next29Gp;
+  const windowCost = remainingCost + next29Cost;
+  const windowNet = remainingNet + next29Net;
+  const mrr = windowDays > 0.001 ? (windowNet / windowDays) * 30 : windowNet;
+  const arr = mrr * 12;
+  const nowIso = new Date().toISOString();
+  return Object.assign({}, base, {
+    projected_mrr: mrr, projected_arr: arr,
+    kris_projected_mrr: mrr * cfg.kris, ziad_projected_mrr: mrr * cfg.ziad,
+    kris_projected_arr: arr * cfg.kris, ziad_projected_arr: arr * cfg.ziad,
+    today_gp: todayGp, today_share: todayShare, too_early: tooEarly,
+    remaining_share: remainingShare, remaining_gp: remainingGp,
+    remaining_cost: remainingCost, remaining_net: remainingNet,
+    window_days: windowDays, window_gp: windowGp, window_cost: windowCost, window_net: windowNet,
+    as_of: nowIso
+  });
+}
 function renderRunRate() {
-  const rr = computeLiveRunRate(), cfg = netCfg();
+  const rr = computeLiveRunRate(), cfg = netCfg(), pj = computeLiveProjection();
   if (!rr || !cfg) return "";
   const upd = rr.as_of ? new Date(rr.as_of).toLocaleTimeString("en-CA",{timeZone:TZ,hour:"numeric",minute:"2-digit",second:"2-digit"}) : "";
   const priorLbl = rr.prior_days
     ? `${rr.prior_days} complete day${rr.prior_days===1?"":"s"} (${shortDateRange(rr.prior_start, rr.prior_end)}) plus today live`
     : "Today live";
   const sharePct = rr.today_share != null ? (Number(rr.today_share)*100).toFixed(2) + "% of a typical day so far" : "";
+  let projHtml = "";
+  if (pj) {
+    const trendPct = pj.trend_factor != null ? ((Number(pj.trend_factor) - 1) * 100) : null;
+    const trendLbl = trendPct == null ? ""
+      : `trend ${trendPct>=0?"+":""}${trendPct.toFixed(1)}% (last 4 weeks vs prior 4, cap ±${Math.round((Number(pj.trend_cap)||0.15)*100)}%)`;
+    const remPct = pj.remaining_share != null ? (Number(pj.remaining_share)*100).toFixed(2) + "% of today left" : "";
+    const arrWhy = pj.arr_method === "twelve_month_forward" ? "next 12 months" : "Projected MRR × 12 (no full year of history yet)";
+    const nextSpan = shortDateRange(pj.next_29_start, pj.next_29_end);
+    projHtml = `<div class="net-grid" style="margin-top:14px">
+      <div>
+        <div class="k"><div class="l">Projected MRR</div><div class="v num" style="font-size:28px">${fmtNet(pj.projected_mrr, 0)}</div><div class="s">Rest of today + next 29 days${nextSpan ? " ("+nextSpan+")" : ""}, scaled to 30${remPct ? " · " + remPct : ""}</div></div>
+        ${shareBlock({ kris: pj.kris_projected_mrr, ziad: pj.ziad_projected_mrr }, cfg, "Projected MRR")}
+      </div>
+      <div>
+        <div class="k"><div class="l">Projected ARR</div><div class="v num" style="font-size:28px">${fmtNet(pj.projected_arr, 0)}</div><div class="s">${arrWhy}${trendLbl ? " · " + trendLbl : ""}${upd ? " · updated " + upd : ""}</div></div>
+        ${shareBlock({ kris: pj.kris_projected_arr, ziad: pj.ziad_projected_arr }, cfg, "Projected ARR")}
+      </div>
+    </div>
+    <div class="note">Projected MRR is the next 30 days starting now: the rest of today's gross profit (today's live GP extended at the typical remaining weekday share, or the weekday forecast if it is too early) plus the next 29 days at the average of the last 8 same weekdays with at least 80% known fuel cost, adjusted by last-4-weeks vs prior-4-weeks GP (capped at ±15%), minus $10,191.80 per day, then scaled to a 30-day month. Projected ARR is Projected MRR × 12 because there is not yet a full year of history for seasonality. Splits are 75% Kris / 25% Ziad.</div>`;
+  }
   return `<div class="net-grid" style="margin-top:14px">
       <div>
         <div class="k"><div class="l">MRR</div><div class="v num" style="font-size:28px">${fmtNet(rr.mrr, 0)}</div><div class="s">${priorLbl}${sharePct ? " · " + sharePct : ""}</div></div>
@@ -549,7 +607,7 @@ function renderRunRate() {
         ${shareBlock({ kris: rr.kris_arr, ziad: rr.ziad_arr }, cfg, "ARR")}
       </div>
     </div>
-    <div class="note">MRR includes today live: net income from the ${rr.prior_days||0} most recent complete days plus today's live gross profit minus today's typical-pace cost so far, then scaled to a 30-day month — (window net) ÷ (${rr.prior_days||0} + today's typical share) × 30 — so a quiet morning does not pull the month down. It refreshes with the rest of the page (at least every minute; the pace share updates to the current minute). ARR is MRR × 12. Splits are 75% Kris / 25% Ziad.${upd ? " Last update " + upd + " (Toronto time)." : ""}</div>`;
+    <div class="note">MRR includes today live: net income from the ${rr.prior_days||0} most recent complete days plus today's live gross profit minus today's typical-pace cost so far, then scaled to a 30-day month — (window net) ÷ (${rr.prior_days||0} + today's typical share) × 30 — so a quiet morning does not pull the month down. It refreshes with the rest of the page (at least every minute; the pace share updates to the current minute). ARR is MRR × 12. Splits are 75% Kris / 25% Ziad.${upd ? " Last update " + upd + " (Toronto time)." : ""}</div>${projHtml}`;
 }
 
 function renderNetToday() {

@@ -9,7 +9,7 @@ const PIN_RE = /^\d{4,8}$/;
 // Average daily operating cost across all three sites (an average, not actual expenses).
 const AVG_DAILY_COST = 10191.80;
 const UNIT_HOLDERS: Record<string, number> = { Kris: 0.75, Ziad: 0.25 };
-const APP_VERSION = "mv-dashboard-v7";
+const APP_VERSION = "mv-dashboard-v8";
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 type PaceCurve = { by_dow?: { dow: number; hour_share: number[] }[] };
@@ -148,6 +148,219 @@ async function computeRunRate(
   const todayShare = typicalShareByMinute(pace) ?? 0;
   const asOf = new Date().toISOString();
   return finishRunRate(n, priorStart, priorEnd, priorGp, todayGp, todayShare, asOf);
+}
+
+// Projected MRR/ARR: rest of today plus the next 29 days, scaled to a 30-day month.
+// Weekday GP is the average of up to 8 well-costed same weekdays in the last 12 weeks
+// (fuel known sales at least 80%, so missing fuel costs do not pull the forecast down),
+// then nudged by last-4-weeks vs prior-4-weeks average daily GP, capped at ±15%.
+// Rest of today uses today's live GP extended by the typical remaining weekday share
+// (or the weekday forecast if it is too early to extrapolate). ARR is projected MRR × 12
+// until there is a full year of history for seasonality.
+const PROJ_COVERAGE_MIN = 0.80;
+const PROJ_WEEKDAY_WEEKS = 12;
+const PROJ_WEEKDAY_SAMPLES = 8;
+const PROJ_TREND_DAYS = 28;
+const PROJ_TREND_CAP = 0.15;
+const PROJ_TREND_MIN_DAYS = 14;
+const PROJ_TOO_EARLY = 0.05;
+const PROJ_ARR_YEAR_DAYS = 360;
+
+function isoDow(iso: string): number {
+  return new Date(iso + "T12:00:00Z").getUTCDay();
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, n));
+}
+
+function finishProjection(
+  today: string,
+  todayGp: number,
+  todayShare: number,
+  weekdayAvg: number[],
+  weekdayN: number[],
+  weekdayFrom: (string | null)[],
+  weekdayTo: (string | null)[],
+  trendRaw: number | null,
+  trendFactor: number,
+  trendLast4: number | null,
+  trendPrior4: number | null,
+  trendNLast: number,
+  trendNPrior: number,
+  historyStart: string | null,
+  historyEnd: string | null,
+  historyDays: number,
+  asOf: string,
+) {
+  const weekdayForecast = weekdayAvg.map((g) => (g != null && isFinite(g) ? cents(g * trendFactor) : 0));
+  const remainingShare = clamp(1 - todayShare, 0, 1);
+  const tooEarly = todayShare < PROJ_TOO_EARLY;
+  const todayDow = isoDow(today);
+  const remainingGp = (!tooEarly && todayShare > 0.001)
+    ? todayGp * remainingShare / todayShare
+    : (weekdayForecast[todayDow] || 0) * remainingShare;
+  const remainingCost = AVG_DAILY_COST * remainingShare;
+  const remainingNet = remainingGp - remainingCost;
+  let next29Gp = 0;
+  let next29Start: string | null = null;
+  let next29End: string | null = null;
+  for (let i = 1; i <= 29; i++) {
+    const d = addDays(today, i);
+    if (!next29Start) next29Start = d;
+    next29End = d;
+    next29Gp += weekdayForecast[isoDow(d)] || 0;
+  }
+  const next29Cost = AVG_DAILY_COST * 29;
+  const next29Net = next29Gp - next29Cost;
+  const windowDays = remainingShare + 29;
+  const windowGp = remainingGp + next29Gp;
+  const windowCost = remainingCost + next29Cost;
+  const windowNet = remainingNet + next29Net;
+  const mrr = windowDays > 0.001 ? cents((windowNet / windowDays) * 30) : cents(windowNet);
+  const arrMethod = historyDays >= PROJ_ARR_YEAR_DAYS ? "twelve_month_forward" : "projected_mrr_times_12";
+  const arr = cents(mrr * 12);
+  return {
+    projected_mrr: mrr,
+    projected_arr: arr,
+    kris_projected_mrr: cents(mrr * UNIT_HOLDERS.Kris),
+    ziad_projected_mrr: cents(mrr * UNIT_HOLDERS.Ziad),
+    kris_projected_arr: cents(arr * UNIT_HOLDERS.Kris),
+    ziad_projected_arr: cents(arr * UNIT_HOLDERS.Ziad),
+    trend_factor: Math.round(trendFactor * 1e6) / 1e6,
+    trend_raw: trendRaw != null ? Math.round(trendRaw * 1e6) / 1e6 : null,
+    trend_cap: PROJ_TREND_CAP,
+    trend_last4_avg: trendLast4 != null ? cents(trendLast4) : null,
+    trend_prior4_avg: trendPrior4 != null ? cents(trendPrior4) : null,
+    trend_n_last: trendNLast,
+    trend_n_prior: trendNPrior,
+    weekday_avg_gp: weekdayAvg.map((g) => cents(g)),
+    weekday_forecast_gp: weekdayForecast,
+    weekday_n: weekdayN,
+    weekday_from: weekdayFrom,
+    weekday_to: weekdayTo,
+    coverage_min: PROJ_COVERAGE_MIN,
+    weekday_weeks: PROJ_WEEKDAY_WEEKS,
+    weekday_samples: PROJ_WEEKDAY_SAMPLES,
+    next_29_start: next29Start,
+    next_29_end: next29End,
+    next_29_gp: cents(next29Gp),
+    next_29_cost: cents(next29Cost),
+    next_29_net: cents(next29Net),
+    remaining_share: Math.round(remainingShare * 1e8) / 1e8,
+    remaining_gp: cents(remainingGp),
+    remaining_cost: cents(remainingCost),
+    remaining_net: cents(remainingNet),
+    today_gp: cents(todayGp),
+    today_share: Math.round(todayShare * 1e8) / 1e8,
+    too_early: tooEarly,
+    too_early_below: PROJ_TOO_EARLY,
+    window_days: Math.round(windowDays * 1e6) / 1e6,
+    window_gp: cents(windowGp),
+    window_cost: cents(windowCost),
+    window_net: cents(windowNet),
+    method: "rest_of_today_implied_plus_29_weekday_avg_trend_scaled_30",
+    arr_method: arrMethod,
+    history_start: historyStart,
+    history_end: historyEnd,
+    history_days: historyDays,
+    as_of: asOf,
+  };
+}
+
+async function computeProjectedRunRate(
+  sb: SupabaseClient,
+  ctx?: { today?: string; site?: any[]; grade?: any[]; fuelCost?: any[]; pace?: PaceCurve | null },
+): Promise<Record<string, unknown> | null> {
+  const today = ctx?.today || torontoToday();
+  const yesterday = addDays(today, -1);
+  const { data, error } = await sb
+    .from("sales_app_day")
+    .select("date,fuel_gp,instore_gp,fuel_sales,fuel_known_sales")
+    .lte("date", yesterday);
+  if (error || !data) return null;
+
+  const byDate = new Map<string, { gp: number; sales: number; known: number }>();
+  for (const r of data as { date: string; fuel_gp: number | null; instore_gp: number | null; fuel_sales: number | null; fuel_known_sales: number | null }[]) {
+    const rec = byDate.get(r.date) || { gp: 0, sales: 0, known: 0 };
+    rec.gp += (Number(r.fuel_gp) || 0) + (Number(r.instore_gp) || 0);
+    rec.sales += Number(r.fuel_sales) || 0;
+    rec.known += Number(r.fuel_known_sales) || 0;
+    byDate.set(r.date, rec);
+  }
+  const dates = [...byDate.keys()].sort();
+  const historyStart = dates[0] || null;
+  const historyEnd = dates[dates.length - 1] || null;
+  const historyDays = dates.length;
+
+  const covered: { date: string; dow: number; gp: number }[] = [];
+  for (const d of dates) {
+    const rec = byDate.get(d)!;
+    const ok = rec.sales <= 0 || rec.known / rec.sales >= PROJ_COVERAGE_MIN;
+    if (ok) covered.push({ date: d, dow: isoDow(d), gp: rec.gp });
+  }
+
+  const weekdayCutoff = addDays(yesterday, -(PROJ_WEEKDAY_WEEKS * 7 - 1));
+  const weekdayAvg = Array(7).fill(0) as number[];
+  const weekdayN = Array(7).fill(0) as number[];
+  const weekdayFrom: (string | null)[] = Array(7).fill(null);
+  const weekdayTo: (string | null)[] = Array(7).fill(null);
+  for (let dow = 0; dow < 7; dow++) {
+    const samples = covered
+      .filter((x) => x.dow === dow && x.date >= weekdayCutoff)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, PROJ_WEEKDAY_SAMPLES);
+    weekdayN[dow] = samples.length;
+    if (samples.length) {
+      weekdayAvg[dow] = samples.reduce((t, s) => t + s.gp, 0) / samples.length;
+      weekdayFrom[dow] = samples[samples.length - 1].date;
+      weekdayTo[dow] = samples[0].date;
+    }
+  }
+  const present = weekdayAvg.filter((_, i) => weekdayN[i] > 0);
+  const fallback = present.length ? present.reduce((a, b) => a + b, 0) / present.length : 0;
+  for (let dow = 0; dow < 7; dow++) if (!weekdayN[dow]) weekdayAvg[dow] = fallback;
+
+  const lastStart = addDays(yesterday, -(PROJ_TREND_DAYS - 1));
+  const priorEnd = addDays(lastStart, -1);
+  const priorStart = addDays(priorEnd, -(PROJ_TREND_DAYS - 1));
+  const lastSet = covered.filter((x) => x.date >= lastStart && x.date <= yesterday);
+  const priorSet = covered.filter((x) => x.date >= priorStart && x.date <= priorEnd);
+  const mean = (a: { gp: number }[]) => a.length ? a.reduce((t, x) => t + x.gp, 0) / a.length : 0;
+  const trendLast4 = lastSet.length ? mean(lastSet) : null;
+  const trendPrior4 = priorSet.length ? mean(priorSet) : null;
+  let trendRaw: number | null = null;
+  let trendFactor = 1;
+  if (
+    trendLast4 != null && trendPrior4 != null && trendPrior4 > 0 &&
+    lastSet.length >= PROJ_TREND_MIN_DAYS && priorSet.length >= PROJ_TREND_MIN_DAYS
+  ) {
+    trendRaw = trendLast4 / trendPrior4;
+    trendFactor = clamp(trendRaw, 1 - PROJ_TREND_CAP, 1 + PROJ_TREND_CAP);
+  }
+
+  let site = ctx?.site, grade = ctx?.grade, fuelCost = ctx?.fuelCost, pace = ctx?.pace ?? null;
+  if (!site || !grade || !fuelCost || !pace) {
+    const fuelFrom = addDays(today, -10);
+    const [siteRes, gradeRes, fuelRes, paceRes] = await Promise.all([
+      site ? { data: site } : sb.from("sales_live_site").select("*"),
+      grade ? { data: grade } : sb.from("sales_live_fuel_grade").select("*"),
+      fuelCost ? { data: fuelCost } : sb.from("sales_app_fuel_day").select("date,site,grade,litres,cost").gte("date", fuelFrom).order("date", { ascending: false }),
+      pace ? { data: pace, error: null } : sb.rpc("sales_dash_pace_curve"),
+    ]);
+    site = site || siteRes.data || [];
+    grade = grade || gradeRes.data || [];
+    fuelCost = fuelCost || fuelRes.data || [];
+    pace = pace || ((paceRes as any).error ? null : (paceRes as any).data);
+  }
+  const todayGp = liveGrossProfit(today, site, grade, fuelCost);
+  const todayShare = typicalShareByMinute(pace) ?? 0;
+  const asOf = new Date().toISOString();
+  return finishProjection(
+    today, todayGp, todayShare, weekdayAvg, weekdayN, weekdayFrom, weekdayTo,
+    trendRaw, trendFactor, trendLast4, trendPrior4, lastSet.length, priorSet.length,
+    historyStart, historyEnd, historyDays, asOf,
+  );
 }
 
 
@@ -340,8 +553,11 @@ async function handleLive(sb: SupabaseClient): Promise<Response> {
     ]);
     const paceRes = await sb.rpc("sales_dash_pace_curve");
     const pace = paceRes.error ? null : paceRes.data;
-    const run_rate = await computeRunRate(sb, { today, site, grade, fuelCost, pace });
-    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, pace, run_rate, app_version: APP_VERSION });
+    const [run_rate, projection] = await Promise.all([
+      computeRunRate(sb, { today, site, grade, fuelCost, pace }),
+      computeProjectedRunRate(sb, { today, site, grade, fuelCost, pace }),
+    ]);
+    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, pace, run_rate, projection, app_version: APP_VERSION });
   } catch {
     return json(500, { ok: false, error: "live_failed" });
   }
@@ -359,8 +575,8 @@ async function handleHist(sb: SupabaseClient): Promise<Response> {
       sel(sb, "sales_app_dept_month", (q) => q.select("*").gte("month", m3)),
       sel(sb, "sales_app_fuel_month", (q) => q.select("*").order("month")),
     ]);
-    const run_rate = await computeRunRate(sb);
-    return json(200, { ok: true, today, day, dept, fuel, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, run_rate, app_version: APP_VERSION });
+    const [run_rate, projection] = await Promise.all([computeRunRate(sb), computeProjectedRunRate(sb)]);
+    return json(200, { ok: true, today, day, dept, fuel, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, run_rate, projection, app_version: APP_VERSION });
   } catch {
     return json(500, { ok: false, error: "hist_failed" });
   }
