@@ -6,6 +6,10 @@ import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const ITERATIONS = 210_000;
 const PIN_RE = /^\d{4,8}$/;
+// Average daily operating cost across all three sites (an average, not actual expenses).
+const AVG_DAILY_COST = 10191.80;
+const UNIT_HOLDERS: Record<string, number> = { Kris: 0.75, Ziad: 0.25 };
+
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-sales-dash-session, x-client-info",
@@ -192,7 +196,7 @@ async function handleLive(sb: SupabaseClient): Promise<Response> {
       sel(sb, "sales_app_fuel_day", (q) =>
         q.select("date,site,grade,litres,cost").gte("date", fuelFrom).order("date", { ascending: false })),
     ]);
-    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost });
+    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS });
   } catch {
     return json(500, { ok: false, error: "live_failed" });
   }
@@ -210,7 +214,7 @@ async function handleHist(sb: SupabaseClient): Promise<Response> {
       sel(sb, "sales_app_dept_month", (q) => q.select("*").gte("month", m3)),
       sel(sb, "sales_app_fuel_month", (q) => q.select("*").order("month")),
     ]);
-    return json(200, { ok: true, today, day, dept, fuel });
+    return json(200, { ok: true, today, day, dept, fuel, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS });
   } catch {
     return json(500, { ok: false, error: "hist_failed" });
   }
