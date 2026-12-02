@@ -9,6 +9,53 @@ const PIN_RE = /^\d{4,8}$/;
 // Average daily operating cost across all three sites (an average, not actual expenses).
 const AVG_DAILY_COST = 10191.80;
 const UNIT_HOLDERS: Record<string, number> = { Kris: 0.75, Ziad: 0.25 };
+const APP_VERSION = "mv-dashboard-v6";
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+async function computeRunRate(sb: SupabaseClient): Promise<Record<string, unknown> | null> {
+  const today = torontoToday();
+  const yesterday = addDays(today, -1);
+  const lookbackStart = addDays(yesterday, -89);
+  const { data, error } = await sb
+    .from("sales_app_day")
+    .select("date,fuel_gp,instore_gp")
+    .lte("date", yesterday)
+    .gte("date", lookbackStart);
+  if (error || !data) return null;
+  const byDate = new Map<string, number>();
+  for (const r of data as { date: string; fuel_gp: number | null; instore_gp: number | null }[]) {
+    const gp = (Number(r.fuel_gp) || 0) + (Number(r.instore_gp) || 0);
+    byDate.set(r.date, (byDate.get(r.date) || 0) + gp);
+  }
+  const windowStart = addDays(yesterday, -29);
+  const inWindow = [...byDate.keys()].filter((d) => d >= windowStart && d <= yesterday).sort();
+  const n = inWindow.length;
+  if (n < 1) return null;
+  const gpWindow = inWindow.reduce((t, d) => t + (byDate.get(d) || 0), 0);
+  const complete30 = n >= 30;
+  const scaledGp = complete30 ? gpWindow : (gpWindow / n) * 30;
+  const costs = AVG_DAILY_COST * 30;
+  const mrr = cents(scaledGp - costs);
+  const arr = cents(mrr * 12);
+  return {
+    mrr,
+    arr,
+    kris_mrr: cents(mrr * UNIT_HOLDERS.Kris),
+    ziad_mrr: cents(mrr * UNIT_HOLDERS.Ziad),
+    kris_arr: cents(arr * UNIT_HOLDERS.Kris),
+    ziad_arr: cents(arr * UNIT_HOLDERS.Ziad),
+    days: n,
+    window_start: inWindow[0],
+    window_end: inWindow[inWindow.length - 1],
+    gp: cents(gpWindow),
+    scaled_gp: cents(scaledGp),
+    costs: cents(costs),
+    complete_30: complete30,
+    method: complete30 ? "last_30_complete_days" : "average_daily_net_times_30",
+    arr_method: "mrr_times_12",
+  };
+}
+
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -124,6 +171,7 @@ async function handleStatus(sb: SupabaseClient): Promise<Response> {
     ok: true,
     pin_set: data.pin_set === true,
     locked_until: data.locked_until ?? null,
+    app_version: APP_VERSION,
   });
 }
 
@@ -198,7 +246,8 @@ async function handleLive(sb: SupabaseClient): Promise<Response> {
     ]);
     const paceRes = await sb.rpc("sales_dash_pace_curve");
     const pace = paceRes.error ? null : paceRes.data;
-    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, pace });
+    const run_rate = await computeRunRate(sb);
+    return json(200, { ok: true, today, site, dept, grade, hour, top, recent, fuelCost, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, pace, run_rate, app_version: APP_VERSION });
   } catch {
     return json(500, { ok: false, error: "live_failed" });
   }
@@ -216,7 +265,8 @@ async function handleHist(sb: SupabaseClient): Promise<Response> {
       sel(sb, "sales_app_dept_month", (q) => q.select("*").gte("month", m3)),
       sel(sb, "sales_app_fuel_month", (q) => q.select("*").order("month")),
     ]);
-    return json(200, { ok: true, today, day, dept, fuel, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS });
+    const run_rate = await computeRunRate(sb);
+    return json(200, { ok: true, today, day, dept, fuel, avg_daily_cost: AVG_DAILY_COST, unit_holders: UNIT_HOLDERS, run_rate, app_version: APP_VERSION });
   } catch {
     return json(500, { ok: false, error: "hist_failed" });
   }
@@ -225,7 +275,7 @@ async function handleHist(sb: SupabaseClient): Promise<Response> {
 async function handleCheck(sb: SupabaseClient): Promise<Response> {
   try {
     const sites = await sel(sb, "sales_live_site", (q) => q.select("site,updated_at,net_sales"));
-    return json(200, { ok: true, sites });
+    return json(200, { ok: true, sites, app_version: APP_VERSION });
   } catch {
     return json(500, { ok: false, error: "check_failed" });
   }

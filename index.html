@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MV Dashboard</title>
-<!-- mv-dashboard-v5 -->
+<!-- mv-dashboard-v6 -->
 <meta name="application-name" content="MV Dashboard">
 <meta name="apple-mobile-web-app-title" content="MV Dashboard">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -180,6 +180,7 @@
   <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every 10 seconds (Mountain View and Bannon's update within ~5–10 s of a sale; FCG every minute). History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Net income is that gross profit minus a $10,191.80 average daily cost (an average, not actual expenses). Today's costs so far follow how busy a typical same weekday is by this minute, then the result is split 75% Kris / 25% Ziad. Times are Toronto time.</footer>
 </div>
 <script>
+const APP_VERSION = "mv-dashboard-v6";
 const SUPABASE_URL = "https://lohzceuhhblspjunnamu.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxvaHpjZXVoaGJsc3BqdW5uYW11Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MTY5MjAsImV4cCI6MjEwOTQ5MjkyMH0.ZGUn5xdL00nxHbkZgeyBEKcdPEuMFi_EqYXD8FvcBm8";
 const SITES = ["MV","Ban","FCG"];
@@ -261,6 +262,7 @@ async function dash(action, extra) {
   if (tok) headers["x-sales-dash-session"] = tok;
   const r = await fetch(DASH_FN, { method:"POST", headers, body: JSON.stringify({ action, ...(extra||{}) }), cache:"no-store" });
   const body = await r.json().catch(() => ({}));
+  if (body && body.app_version) maybeReload(body.app_version);
   if (r.status === 401 && (body.error === "no_session" || body.error === "bad_token")) {
     setSession("");
     throw new AuthError(body.error || "unauthorized");
@@ -272,14 +274,14 @@ async function loadLive() {
   const { status, body } = await dash("live");
   if (status === 401) throw new AuthError(body.error || "unauthorized");
   if (!body.ok) throw new Error(body.error || "live failed");
-  S.live = { today: body.today, site: body.site, dept: body.dept, grade: body.grade, hour: body.hour, top: body.top, recent: body.recent, fuelCost: body.fuelCost, avg_daily_cost: body.avg_daily_cost, unit_holders: body.unit_holders, pace: body.pace };
+  S.live = { today: body.today, site: body.site, dept: body.dept, grade: body.grade, hour: body.hour, top: body.top, recent: body.recent, fuelCost: body.fuelCost, avg_daily_cost: body.avg_daily_cost, unit_holders: body.unit_holders, pace: body.pace, run_rate: body.run_rate };
   S.liveAt = Date.now();
 }
 async function loadHist() {
   const { status, body } = await dash("hist");
   if (status === 401) throw new AuthError(body.error || "unauthorized");
   if (!body.ok) throw new Error(body.error || "history failed");
-  S.hist = { today: body.today, day: body.day, dept: body.dept, fuel: body.fuel, avg_daily_cost: body.avg_daily_cost, unit_holders: body.unit_holders };
+  S.hist = { today: body.today, day: body.day, dept: body.dept, fuel: body.fuel, avg_daily_cost: body.avg_daily_cost, unit_holders: body.unit_holders, run_rate: body.run_rate };
   S.histAt = Date.now();
 }
 
@@ -426,6 +428,26 @@ function renderDeptTable(rows, tbl, mixEl, legEl, groupAllSites) {
     `<tr class="tot"><td>Total</td><td>${fmt$(sum(list,d=>d.amount))}</td><td>${fmt$(gpT)}</td><td>${knT?fmtP(gpT/knT):"n/a"}</td></tr>` : `<tr><td colspan="4" class="muted">No sales yet.</td></tr>`);
 }
 
+function maybeReload(remote) {
+  if (!remote || remote === APP_VERSION) return;
+  try {
+    const key = "mvdash.reload." + remote;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+  } catch {}
+  const url = new URL(location.href);
+  url.searchParams.set("v", remote);
+  location.replace(url.toString());
+}
+async function pollAppVersion() {
+  try {
+    const r = await fetch("version.json?ts=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j && j.version) maybeReload(j.version);
+  } catch {}
+}
+
 function netCfg() {
   const src = S.live || S.hist || {};
   const cost = Number(src.avg_daily_cost);
@@ -475,6 +497,30 @@ function shareBlock(n, cfg, label) {
 }
 const NET_NOTE = "This is the same all-sites gross profit as the dashboard (in-store + fuel) minus a $10,191.80 average daily cost — an average, not actual expenses. Today's costs so far are that daily average times the share of a typical same weekday already earned by this minute (from the last 8 weekdays like today, all sites). Pace uses hourly net sales, interpolated to the minute, because the warehouse does not store gross profit by hour. FCG merchandise GP is missing because Square has no item cost, so FCG GP is fuel only. Lottery is mostly face value and adds little profit. Unit-holder splits are 75% Kris / 25% Ziad of net income.";
 
+function runRate() { return (S.live && S.live.run_rate) || (S.hist && S.hist.run_rate) || null; }
+function shortDateRange(a, b) {
+  if (!a || !b) return "";
+  return shortDate(a) + (a === b ? "" : "–" + shortDate(b)) + " " + a.slice(0,4);
+}
+function renderRunRate() {
+  const rr = runRate(), cfg = netCfg();
+  if (!rr || !cfg) return "";
+  const windowLbl = rr.complete_30
+    ? `Last 30 complete days (${shortDateRange(rr.window_start, rr.window_end)})`
+    : `Based on ${rr.days} complete day${rr.days===1?"":"s"} (${shortDateRange(rr.window_start, rr.window_end)}); average daily net × 30`;
+  return `<div class="net-grid" style="margin-top:14px">
+      <div>
+        <div class="k"><div class="l">MRR</div><div class="v num" style="font-size:28px">${fmtNet(rr.mrr, 0)}</div><div class="s">${windowLbl}</div></div>
+        ${shareBlock({ kris: rr.kris_mrr, ziad: rr.ziad_mrr }, cfg, "MRR")}
+      </div>
+      <div>
+        <div class="k"><div class="l">ARR</div><div class="v num" style="font-size:28px">${fmtNet(rr.arr, 0)}</div><div class="s">MRR × 12</div></div>
+        ${shareBlock({ kris: rr.kris_arr, ziad: rr.ziad_arr }, cfg, "ARR")}
+      </div>
+    </div>
+    <div class="note">MRR is net income over the last 30 complete days: all-sites gross profit minus $10,191.80 × 30. If fewer than 30 days exist, it is the average daily net income over the days we have, times 30. ARR is MRR × 12 (not daily net × 365). Splits are 75% Kris / 25% Ziad.</div>`;
+}
+
 function renderNetToday() {
   const el = $("netToday"); if (!el) return;
   const cfg = netCfg();
@@ -499,6 +545,7 @@ function renderNetToday() {
       <div class="k"><div class="l">On pace for the full day</div><div class="v num">${tooEarly ? "Too early" : fmtNet(onPace.net, 0)}</div><div class="s">${tooEarly ? `typical days have only earned ${(share*100).toFixed(2)}% by now (under ${(tooEarlyBelow*100).toFixed(0)}%), so a full-day projection is not shown` : "this GP vs typical share by now, minus the full daily average cost"}</div></div>
     </div>
     ${tooEarly ? "" : shareBlock(onPace, cfg, "on pace")}
+    ${renderRunRate()}
     <div class="note">${NET_NOTE}</div>`;
 }
 
@@ -529,7 +576,8 @@ function renderNetHist() {
   const tot = netParts(sum(vals, v => v.gp), sum(vals, v => v.days), cfg);
   const lab = (k) => S.range === "day" ? wkday(k) + " " + shortDate(k) : S.range === "week" ? "Week of " + shortDate(k) : new Date(k + "-15T12:00:00Z").toLocaleDateString("en-CA",{month:"long",year:"numeric",timeZone:"UTC"});
   const period = S.range==="day"?"Day":S.range==="week"?"Week of":"Month";
-  el.innerHTML = `<div class="note" style="margin-top:0">All three sites. Month to date (${mName(mStart)} 1–${dayN}, ${C.days} days) vs the same days last month.</div>
+  const rrHtml = renderRunRate();
+  el.innerHTML = `${rrHtml}<div class="note" style="margin-top:0">All three sites. Month to date (${mName(mStart)} 1–${dayN}, ${C.days} days) vs the same days last month.</div>
     <table>
       <tr><th></th><th>${mName(mStart)} 1–${dayN}</th><th>${mName(pm)} 1–${Number(pmEnd.slice(8,10))}</th><th>Change</th></tr>
       <tr><td>Gross profit</td><td>${fmt$(C.gp,0)}</td><td>${fmt$(P.gp,0)}</td><td>${pct(C.gp,P.gp)}</td></tr>
@@ -677,6 +725,9 @@ async function openApp() {
 
 let fastBusy = false;
 function startTimers() {
+  pollAppVersion();
+  setInterval(pollAppVersion, 60000);
+
   setInterval(() => { if (!unlocked) return; if (document.visibilityState === "visible") refresh(false); else setUpd(); }, 60000);
   setInterval(async () => {
     if (!unlocked || document.visibilityState !== "visible" || fastBusy || !S.live) return;
