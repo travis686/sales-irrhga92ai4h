@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MV Dashboard</title>
-<!-- mv-dashboard-v8 -->
+<!-- mv-dashboard-v9 -->
 <meta name="application-name" content="MV Dashboard">
 <meta name="apple-mobile-web-app-title" content="MV Dashboard">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -180,7 +180,7 @@
   <footer id="foot">Today: live from the tills (Mountain View, Bannon's) and Square (FCG), refreshed every 10 seconds (Mountain View and Bannon's update within ~5–10 s of a sale; FCG every minute). History: the nightly warehouse, complete through yesterday (loaded ~1:15 AM). GP % is gross profit over sales with a known cost. Net income is that gross profit minus a $10,191.80 average daily cost (an average, not actual expenses). Today's costs so far follow how busy a typical same weekday is by this minute, then the result is split 75% Kris / 25% Ziad. Times are Toronto time.</footer>
 </div>
 <script>
-const APP_VERSION = "mv-dashboard-v8";
+const APP_VERSION = "mv-dashboard-v9";
 const SUPABASE_URL = "https://lohzceuhhblspjunnamu.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxvaHpjZXVoaGJsc3BqdW5uYW11Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MTY5MjAsImV4cCI6MjEwOTQ5MjkyMH0.ZGUn5xdL00nxHbkZgeyBEKcdPEuMFi_EqYXD8FvcBm8";
 const SITES = ["MV","Ban","FCG"];
@@ -260,7 +260,8 @@ async function dash(action, extra) {
   const headers = { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + SUPABASE_ANON_KEY, "Content-Type": "application/json" };
   const tok = session();
   if (tok) headers["x-sales-dash-session"] = tok;
-  const r = await fetch(DASH_FN, { method:"POST", headers, body: JSON.stringify({ action, ...(extra||{}) }), cache:"no-store" });
+  const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 25000);
+  let r; try { r = await fetch(DASH_FN, { method:"POST", headers, body: JSON.stringify({ action, ...(extra||{}) }), cache:"no-store", signal: ac.signal }); } finally { clearTimeout(to); }
   const body = await r.json().catch(() => ({}));
   if (body && body.app_version) maybeReload(body.app_version);
   if (r.status === 401 && (body.error === "no_session" || body.error === "bad_token")) {
@@ -751,17 +752,26 @@ function showErr(e) { const el = $("err"); if (!e) { el.hidden = true; return; }
 
 async function refresh(force) {
   if (!unlocked) return;
+  // Live numbers first (shown as soon as they arrive); history loads after, so a slow history query never blocks the page.
   try {
-    const jobs = [loadLive()];
-    if (force || !S.hist || Date.now() - S.histAt > 15 * 60000 || S.hist.today !== torDate()) jobs.push(loadHist());
-    await Promise.all(jobs);
+    await loadLive();
     showErr(null);
     try { localStorage.setItem("mvdash.v1", JSON.stringify({ live:S.live, hist:S.hist, liveAt:S.liveAt, histAt:S.histAt })); } catch {}
   } catch (e) {
     if (e instanceof AuthError) { lockNow(); return; }
     showErr(e);
   }
-  setUpd(); renderToday(); renderHistory();
+  setUpd(); renderToday();
+  if (force || !S.hist || Date.now() - S.histAt > 15 * 60000 || (S.hist && S.hist.today !== torDate())) {
+    try {
+      await loadHist();
+      try { localStorage.setItem("mvdash.v1", JSON.stringify({ live:S.live, hist:S.hist, liveAt:S.liveAt, histAt:S.histAt })); } catch {}
+    } catch (e) {
+      if (e instanceof AuthError) { lockNow(); return; }
+      if (!S.live) showErr(e);
+    }
+    setUpd(); renderHistory();
+  }
 }
 function setTab(t) {
   S.tab = t; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
@@ -806,7 +816,9 @@ async function openApp() {
   } catch {}
   try { setTab(location.hash === "#history" ? "history" : location.hash === "#today" ? "today" : (localStorage.getItem("mvdash.tab") || "today")); } catch { setTab("today"); }
   unlocked = true;
-  await refresh(true);
+  if (S.live) { hideGate(); renderToday(); renderHistory(); setUpd(); }   // cached copy first, so the page never sits on "Loading"
+  const first = refresh(true);
+  if (!S.live) { await first; }
   if (!unlocked) throw new AuthError("locked");
   hideGate();
   renderToday(); renderHistory();

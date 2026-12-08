@@ -9,7 +9,7 @@ const PIN_RE = /^\d{4,8}$/;
 // Average daily operating cost across all three sites (an average, not actual expenses).
 const AVG_DAILY_COST = 10191.80;
 const UNIT_HOLDERS: Record<string, number> = { Kris: 0.75, Ziad: 0.25 };
-const APP_VERSION = "mv-dashboard-v8";
+const APP_VERSION = "mv-dashboard-v9";
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 type PaceCurve = { by_dow?: { dow: number; hour_share: number[] }[] };
